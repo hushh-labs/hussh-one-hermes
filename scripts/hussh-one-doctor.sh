@@ -175,7 +175,7 @@ check_working_tree_mergeable() {
       "(see docs/hussh-one/operations/upgrading.md)."
     return
   fi
-  if git -C "$REPO_ROOT" grep -lI '^<<<<<<< ' -- '*.py' >/tmp/hussh-one-conflict-markers.$$ 2>/dev/null; then
+  if git -C "$REPO_ROOT" grep -lI '^<<<<<<< ' -- '*.py' ':!tests/hermes_cli/test_hussh_one_merge_suite.py' >/tmp/hussh-one-conflict-markers.$$ 2>/dev/null; then
     fail "unresolved '<<<<<<<' conflict marker(s) in tracked .py files:" \
       "$(tr '\n' ' ' <"/tmp/hussh-one-conflict-markers.$$")"
   else
@@ -455,8 +455,13 @@ check_whatsapp_health() {
     warn "curl unavailable; WhatsApp health skipped"
     return 0
   fi
-  local body
-  body="$(curl -fsS --max-time 2 "$WHATSAPP_HEALTH_URL" 2>/dev/null || true)"
+  local body token_file
+  local -a curl_args=(-fsS --max-time 2)
+  token_file="$HERMES_HOME/whatsapp/session/bridge.token"
+  if [[ -r "$token_file" ]]; then
+    curl_args+=(-H "Authorization: Bearer $(tr -d '\r\n' <"$token_file")")
+  fi
+  body="$(curl "${curl_args[@]}" "$WHATSAPP_HEALTH_URL" 2>/dev/null || true)"
   if [[ -z "$body" ]]; then
     if [[ "$REQUIRE_SERVICES" == "1" ]]; then
       fail "WhatsApp bridge health not reachable at $WHATSAPP_HEALTH_URL"
