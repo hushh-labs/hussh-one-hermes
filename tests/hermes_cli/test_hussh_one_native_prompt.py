@@ -10,7 +10,7 @@ from hermes_cli.hussh_one_pkm import native_prompt
 
 
 def test_native_prompt_returns_masked_response_without_logging(monkeypatch):
-    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")
+    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")  # os-marker: ok — mocks osascript subprocess without invoking host macOS binaries
     captured: dict[str, object] = {}
 
     def fake_run(args, **kwargs):
@@ -33,7 +33,7 @@ def test_native_prompt_returns_masked_response_without_logging(monkeypatch):
 
 
 def test_native_prompt_returns_none_when_cancelled(monkeypatch):
-    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")
+    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")  # os-marker: ok — mocks osascript subprocess without invoking host macOS binaries
     monkeypatch.setattr(
         native_prompt.subprocess,
         "run",
@@ -53,7 +53,7 @@ def test_native_prompt_fails_closed_outside_macos(monkeypatch):
 
 
 def test_new_vault_prompt_rejects_mismatched_values_without_echoing_them(monkeypatch):
-    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")
+    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")  # os-marker: ok — mocks osascript subprocess without invoking host macOS binaries
     monkeypatch.setattr(
         native_prompt.subprocess,
         "run",
@@ -67,7 +67,7 @@ def test_new_vault_prompt_rejects_mismatched_values_without_echoing_them(monkeyp
 
 
 def test_recovery_disclosure_uses_stdin_not_process_arguments(monkeypatch):
-    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")
+    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")  # os-marker: ok — mocks osascript subprocess without invoking host macOS binaries
     captured: dict[str, object] = {}
 
     def fake_run(args, **kwargs):

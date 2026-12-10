@@ -30,7 +30,7 @@ _DIRECT_SWITCH_RE = re.compile(
     r"let'?s\s+|"
     r"i\s+(?:want|need|would\s+like)\s+(?:you\s+)?(?:to\s+)?"
     r")?"
-    r"(?:switch|change|set|move|route|use)\b",
+    r"(?:switch|change|set|move|route|use|reset)\b",
     re.IGNORECASE,
 )
 
@@ -42,7 +42,7 @@ _QUESTION_HELP_RE = re.compile(
 
 _NEGATION_RE = re.compile(
     r"\b(?:do\s+not|don't|dont|never|no)\s+"
-    r"(?:switch|change|set|move|route|use)\b",
+    r"(?:switch|change|set|move|route|use|reset)\b",
     re.IGNORECASE,
 )
 
@@ -156,6 +156,15 @@ def _canonical_model(text: str) -> str:
     if re.search(r"\b(?:gemini(?:[-\s]*3)?[-\s]*)?flash\b", normalized):
         return "gemini-3.6-flash"
 
+    if re.search(r"\bqwen[-\s]*4(?:[-\s]*35b(?:[-\s]*a3b)?)?\b", normalized):
+        return "qwen/qwen4-35b-a3b"
+
+    if re.search(
+        r"\b(?:reset(?:\s+the)?\s+model|(?:back\s+to\s+|to\s+|the\s+)?(?:default|local)(?:\s+model)?)\b",
+        normalized,
+    ):
+        return "reset"
+
     return ""
 
 
@@ -178,10 +187,17 @@ def parse_natural_model_switch(text: str) -> NaturalModelSwitchIntent | None:
     if not model:
         return None
 
+    if model == "reset":
+        if _PROVIDER_VERTEX_RE.search(safe_text):
+            return None
+        return NaturalModelSwitchIntent(model="reset", provider="default", raw_args="reset")
+
     if model.startswith("claude-"):
         provider = "google-vertex-claude"
     elif model.startswith("gemini-"):
         provider = "gemini"
+    elif model.startswith("qwen/"):
+        provider = "lmstudio"
     else:
         return None
 

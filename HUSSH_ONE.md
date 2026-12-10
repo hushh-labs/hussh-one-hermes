@@ -212,7 +212,7 @@ scripts/hussh-one-doctor.sh --require-services
 scripts/hussh-one-restart.sh
 ```
 
-The supervisor chooses `launchd` on macOS, user `systemd` on Linux, s6 in supported containers, and `screen` only as a fallback. It refuses mixed manager state unless `--clean-conflicts` is passed. The dashboard is always launched as `hermes dashboard --tui --no-open` on port `9119`, and the gateway/WhatsApp bridge health remains on port `8473` (a dedicated, conflict-free loopback port — not `3000`, which collides with Next.js / Vite / CRA dev servers).
+The supervisor chooses `launchd` on macOS, user `systemd` on Linux, s6 in supported containers, and `screen` only as a fallback. It refuses mixed manager state unless `--clean-conflicts` is passed. By default (`webapp.enabled: true`), the `v1.0+` gateway (`ai.hermes.gateway`) hosts the **Hermes Webapp** directly on `http://127.0.0.1:9119` (`apps/desktop/dist-webapp`) and retires the legacy standalone `ai.hussh-one.dashboard` watchdog; when `webapp.enabled: false` is explicitly configured, the supervisor falls back to the legacy `hermes dashboard --tui --no-open` surface on port `9119`. The gateway/WhatsApp bridge health remains on port `8473` (a dedicated, conflict-free loopback port — not `3000`, which collides with Next.js / Vite / CRA dev servers).
 
 ### Step 5: VS Code Copilot BYOK (Vertex ADC) — native, optional
 
@@ -358,9 +358,9 @@ Future machines must run these tests to verify the integrity of the abstraction 
 *   **Invariant:** Official Hermes and plugin updates must not erase the Hussh One brand profile, skin, dashboard theme, WhatsApp prefix default, or Vertex Claude provider abstraction.
 *   **Verification:** Run `scripts/hussh-one-guard.sh` after every upstream merge, plugin update, or provider-runtime edit. The maintenance procedure is documented in `docs/hussh-one-upstream-maintenance.md`.
 
-### Contract D: Dashboard Chat Surface
-*   **Invariant:** The Hussh One dashboard must expose embedded chat through the real Hermes TUI, not a forked React chat composer.
-*   **Verification:** Run `scripts/hussh-one-supervisor.sh restart`, then `scripts/hussh-one-doctor.sh --require-services` and `scripts/hussh-one-guard.sh`. The guard fails if the dashboard is reachable without `__HERMES_DASHBOARD_EMBEDDED_CHAT__=true`.
+### Contract D: Webapp & Embedded Chat Surface
+*   **Invariant:** The default `v1.0+` browser surface is the gateway-hosted **Hermes Webapp** (`webapp.enabled: true`, `http://127.0.0.1:9119`, `window.__HERMES_UI_SURFACE__="webapp"` and `window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true`) served directly by `ai.hermes.gateway`. Legacy fallback mode (`webapp.enabled: false`) preserves embedded chat through the real Hermes TUI (`window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true`).
+*   **Verification:** Run `scripts/hussh-one-supervisor.sh restart`, then `scripts/hussh-one-doctor.sh --require-services` and `scripts/hussh-one-guard.sh`. The guard fails if the surface at `:9119` is reachable without embedded chat enabled.
 
 ### Contract E: Natural-Language Model Switching
 *   **Invariant:** The TUI and WhatsApp channel may accept short, direct user text such as `switch to opus 4.8`, `switch to sonnet 4.6`, or `switch back to gemini 3.6 flash` as a session-only `/model` switch. The default config remains Gemini 3.6 Flash unless `/model ... --global` is used.

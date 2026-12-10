@@ -138,23 +138,26 @@ if [[ "${HUSSH_ONE_SKIP_DASHBOARD_HEALTH:-0}" != "1" ]]; then
   if command -v curl >/dev/null 2>&1; then
     dashboard_html="$(curl -fsS --max-time 2 "$dashboard_url/" 2>/dev/null || true)"
     if [[ -n "$dashboard_html" ]]; then
-      if [[ "$dashboard_html" != *"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true"* ]]; then
-        echo "error: dashboard is reachable at $dashboard_url but embedded chat is not enabled" >&2
-        echo "hint: restart with scripts/hussh-one-restart.sh or hermes dashboard --tui" >&2
+      if [[ "$dashboard_html" == *'window.__HERMES_UI_SURFACE__="webapp"'* && "$dashboard_html" == *"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true"* ]]; then
+        echo "Hussh One Webapp health passed."
+      elif [[ "$dashboard_html" == *"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true"* ]]; then
+        echo "Hussh One dashboard chat health passed."
+      else
+        echo "error: UI surface is reachable at $dashboard_url but Webapp / embedded chat is not enabled" >&2
+        echo "hint: restart with scripts/hussh-one-restart.sh or run hermes webapp --host 127.0.0.1 --port 9119" >&2
         exit 1
       fi
-      echo "Hussh One dashboard chat health passed."
     elif [[ "${HUSSH_ONE_REQUIRE_DASHBOARD_CHAT:-0}" == "1" ]]; then
-      echo "error: dashboard is not reachable at $dashboard_url" >&2
+      echo "error: Webapp / dashboard is not reachable at $dashboard_url" >&2
       exit 1
     else
-      echo "Hussh One dashboard chat health skipped (dashboard not reachable)."
+      echo "Hussh One Webapp/dashboard health skipped (surface not reachable)."
     fi
   elif [[ "${HUSSH_ONE_REQUIRE_DASHBOARD_CHAT:-0}" == "1" ]]; then
-    echo "error: curl is required for dashboard chat health checks" >&2
+    echo "error: curl is required for Webapp/dashboard health checks" >&2
     exit 1
   else
-    echo "Hussh One dashboard chat health skipped (curl not available)."
+    echo "Hussh One Webapp/dashboard health skipped (curl not available)."
   fi
 fi
 

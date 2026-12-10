@@ -43,7 +43,7 @@ import subprocess
 import sys
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -76,12 +76,83 @@ def add(harness: str, name: str, status: str, detail: str = "", evolving: bool =
 # ---------------------------------------------------------------------------
 # probes (each is independent + defensive — a probe crash must not abort the run)
 # ---------------------------------------------------------------------------
-def _http_get(url: str, timeout: float = 3.0) -> tuple[int, str]:
+def _http_get(url: str, timeout: float = 3.0, headers: dict[str, str] | None = None) -> tuple[int, str]:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as r:  # noqa: S310 (loopback)
-            return r.status, r.read(4096).decode("utf-8", "replace")
-    except Exception as e:  # noqa: BLE001
+        req = urllib.request.Request(url, headers=headers or {})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read(8192).decode("utf-8", "replace")
+    except Exception as e:
         return 0, str(e)
+
+
+def _webapp_config() -> tuple[bool, str, int]:
+    """Return ``(enabled, host, port)`` for the v1.0+ gateway-hosted Webapp."""
+    override = os.environ.get("HUSSH_ONE_WEBAPP_MODE", "").strip().lower()
+    host, port = "127.0.0.1", 9119
+    enabled = False
+    cfg_path = HERMES_HOME / "config.yaml"
+    if cfg_path.is_file():
+        text = cfg_path.read_text(encoding="utf-8-sig", errors="replace")
+        parsed_webapp: dict | None = None
+        try:
+            import yaml  # type: ignore
+
+            data = yaml.safe_load(text)
+            if isinstance(data, dict) and isinstance(data.get("webapp"), dict):
+                parsed_webapp = data["webapp"]
+        except (ImportError, ValueError, TypeError, AttributeError):
+            parsed_webapp = None
+        if parsed_webapp is not None:
+            enabled = bool(parsed_webapp.get("enabled", False))
+            raw_host = str(parsed_webapp.get("host") or "").strip()
+            if raw_host:
+                host = raw_host
+            raw_port = parsed_webapp.get("port")
+            if isinstance(raw_port, int) and raw_port > 0:
+                port = raw_port
+            elif isinstance(raw_port, str) and raw_port.strip().isdigit():
+                port = int(raw_port.strip())
+        else:
+            in_webapp = False
+            for raw in text.splitlines():
+                stripped = raw.split("#", 1)[0].rstrip()
+                if not stripped:
+                    continue
+                if not raw[:1].isspace():
+                    in_webapp = stripped == "webapp:"
+                    continue
+                if not in_webapp:
+                    continue
+                key, sep, val = stripped.strip().partition(":")
+                if not sep:
+                    continue
+                cleaned = val.strip().strip('"').strip("'")
+                if key.strip() == "enabled":
+                    enabled = cleaned.lower() in {"true", "yes", "1", "on"}
+                elif key.strip() == "host" and cleaned:
+                    host = cleaned
+                elif key.strip() == "port" and cleaned.isdigit():
+                    port = int(cleaned)
+    if override in {"1", "true", "yes", "on"}:
+        enabled = True
+    elif override in {"0", "false", "no", "off"}:
+        enabled = False
+    return enabled, host, port
+
+
+def _whatsapp_bridge_headers() -> dict[str, str]:
+    """Read the loopback bearer token created by the WhatsApp bridge adapter."""
+    session_dir = HERMES_HOME / "whatsapp" / "session"
+    for name in (".bridge-token", "bridge.token"):
+        token_path = session_dir / name
+        if token_path.is_file():
+            try:
+                token = token_path.read_text(encoding="utf-8-sig").strip()
+            except OSError:
+                continue
+            if token:
+                return {"Authorization": f"Bearer {token}"}
+    return {}
 
 
 def _port_open(host: str, port: int, timeout: float = 1.5) -> bool:
@@ -93,10 +164,12 @@ def _port_open(host: str, port: int, timeout: float = 1.5) -> bool:
 
 
 def _dashboard_reachable() -> bool:
-    """The launchd job supervises a watchdog, so verify its child directly."""
-    if not _port_open("127.0.0.1", 9119):
+    """Verify the active UI listener (gateway-hosted Webapp or legacy dashboard)."""
+    _enabled, host, port = _webapp_config()
+    probe_host = "127.0.0.1" if host in {"0.0.0.0", "::", ""} else host
+    if not _port_open(probe_host, port):
         return False
-    code, _body = _http_get("http://127.0.0.1:9119/")
+    code, _body = _http_get(f"http://{probe_host}:{port}/")
     return 200 <= code < 400
 
 
@@ -106,9 +179,9 @@ def probe_services() -> None:
     if sys.platform == "darwin" and shutil.which("launchctl"):
         try:
             out = subprocess.run(
-                ["launchctl", "list"], capture_output=True, text=True, timeout=10
+                ["launchctl", "list"], capture_output=True, text=True, timeout=10, check=False
             ).stdout
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             add(harness, "launchctl", WARN, f"launchctl list failed: {e}")
             return
         rows = [
@@ -123,6 +196,16 @@ def probe_services() -> None:
             pid = cols[0].strip()
             status = cols[1].strip() if len(cols) > 1 else "?"
             if label == "ai.hussh-one.dashboard":
+                webapp_enabled, _host, _port = _webapp_config()
+                if webapp_enabled:
+                    add(
+                        harness,
+                        label,
+                        WARN,
+                        "legacy dashboard loaded alongside gateway-hosted Webapp; run scripts/hussh-one-supervisor.sh restart",
+                        evolving=True,
+                    )
+                    continue
                 reachable = _dashboard_reachable()
                 if pid not in ("-", "") and pid.isdigit() and reachable:
                     add(harness, label, OK, f"watchdog pid={pid}; dashboard http=ready", evolving=True)
@@ -149,9 +232,9 @@ def probe_services() -> None:
         try:
             out = subprocess.run(
                 ["systemctl", "--user", "list-units", "--type=service", "--all", "--no-legend"],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, text=True, timeout=10, check=False,
             ).stdout
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             add(harness, "systemctl", WARN, f"systemctl failed: {e}")
             return
         found = False
@@ -174,7 +257,9 @@ def probe_listeners() -> None:
     harness = "listeners"
     # WhatsApp Baileys bridge (dedicated port 8473 — not 3000, avoids dev-server clashes)
     if _port_open("127.0.0.1", 8473):
-        code, body = _http_get("http://127.0.0.1:8473/health")
+        code, body = _http_get(
+            "http://127.0.0.1:8473/health", headers=_whatsapp_bridge_headers()
+        )
         if code == 200 and ('"connected"' in body or '"status":"connected"' in body):
             add(harness, "whatsapp-bridge:8473", OK, "health=connected")
         elif code == 200:
@@ -194,15 +279,19 @@ def probe_listeners() -> None:
         if _port_open("127.0.0.1", p):
             add(harness, f"open-webui:{p}", OK, "listening")
             break
-    # Hussh dashboard.  This is intentionally independent of the LaunchAgent:
-    # launchd supervises the watchdog, while the watchdog owns the HTTP child.
-    code, body = _http_get("http://127.0.0.1:9119/")
+    # Gateway-hosted Webapp (v1.0+ default) or legacy Hussh dashboard.
+    webapp_enabled, ui_host, ui_port = _webapp_config()
+    probe_host = "127.0.0.1" if ui_host in {"0.0.0.0", "::", ""} else ui_host
+    code, body = _http_get(f"http://{probe_host}:{ui_port}/")
+    is_webapp_html = 'window.__HERMES_UI_SURFACE__="webapp"' in body
+    surface_name = f"webapp:{ui_port}" if (webapp_enabled or is_webapp_html) else f"dashboard:{ui_port}"
     if 200 <= code < 400:
-        add(harness, "dashboard:9119", OK, "http=ready")
-    elif _port_open("127.0.0.1", 9119):
-        add(harness, "dashboard:9119", WARN, f"port open but http={code}: {body[:80]}")
+        detail = "gateway-hosted http=ready" if (webapp_enabled or is_webapp_html) else "http=ready"
+        add(harness, surface_name, OK, detail)
+    elif _port_open(probe_host, ui_port):
+        add(harness, surface_name, WARN, f"port open but http={code}: {body[:80]}")
     else:
-        add(harness, "dashboard:9119", FAIL, "not listening")
+        add(harness, surface_name, FAIL, "not listening")
 
 
 def probe_cron() -> None:
@@ -213,8 +302,8 @@ def probe_cron() -> None:
         add(harness, "jobs.json", INFO, f"no cron store at {jobs_path}")
         return
     try:
-        data = json.loads(jobs_path.read_text(encoding="utf-8"))
-    except Exception as e:  # noqa: BLE001
+        data = json.loads(jobs_path.read_text(encoding="utf-8-sig"))
+    except Exception as e:
         add(harness, "jobs.json", FAIL, f"unparseable: {e}")
         return
     jobs = data if isinstance(data, list) else data.get("jobs", [])
@@ -260,7 +349,7 @@ def probe_vertex_profile() -> None:
             add(harness, "google-vertex-claude", WARN, "; ".join(problems))
         else:
             add(harness, "google-vertex-claude", OK, "gcp_sdk + claude models registered")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "google-vertex-claude", FAIL, f"import/probe failed: {e}")
 
 
@@ -274,13 +363,13 @@ def probe_vertex_auth() -> None:
     try:
         r = subprocess.run(
             [gcloud, "auth", "application-default", "print-access-token"],
-            capture_output=True, text=True, timeout=20,
+            capture_output=True, text=True, timeout=20, check=False,
         )
         if r.returncode == 0 and len(r.stdout.strip()) > 40:
             add(harness, "gcloud-adc", OK, "ADC access token mints OK")
         else:
             add(harness, "gcloud-adc", WARN, f"ADC token failed: {(r.stderr or '').strip()[:100]}")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "gcloud-adc", WARN, f"ADC probe error: {e}")
 
 
@@ -296,7 +385,7 @@ def probe_changelog_freshness() -> None:
     try:
         r = subprocess.run(
             [sys.executable, str(checker), "--json"],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True, text=True, timeout=30, check=False,
         )
         data = json.loads(r.stdout or "{}")
         if data.get("clean"):
@@ -304,7 +393,7 @@ def probe_changelog_freshness() -> None:
         else:
             n = len(data.get("undocumented", []))
             add(harness, "changelog", WARN, f"{n} undocumented Hussh-One commit(s) — run the checker for the list")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "changelog", WARN, f"could not run checker: {e}")
 
 
@@ -371,7 +460,7 @@ def probe_puppy_one() -> None:
                 OK,
                 f"gate {'on' if gated else 'off'}; nothing reaches a model vendor",
             )
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "on-device-gate", WARN, f"egress unreadable: {e}")
 
     # Which agents this machine is running, and at what version. Reported
@@ -395,7 +484,7 @@ def probe_puppy_one() -> None:
             )
         else:
             add(harness, "agent-sync", INFO, "no synced agents recorded yet")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "agent-sync", WARN, f"sync state unreadable: {e}")
 
     # A restart in progress. Surfaced because a drain is a deliberate wait, and
@@ -408,7 +497,7 @@ def probe_puppy_one() -> None:
         phase = str(restart.get("phase") or PHASE_IDLE)
         if phase != PHASE_IDLE:
             add(harness, "restart", INFO, str(restart.get("message") or phase))
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "restart", WARN, f"restart status unreadable: {e}")
 
     # The machine the agent runs on, including power state on a laptop.
@@ -438,7 +527,7 @@ def probe_puppy_one() -> None:
             )
         else:
             add(harness, "host", OK, " / ".join(parts) or "hardware unreadable")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "host", WARN, f"host probe failed: {e}")
 
     # The Hussh One link. A device's login ages out on its own (and dies when
@@ -469,7 +558,7 @@ def probe_puppy_one() -> None:
             add(harness, "hussh-one-link", WARN, "device revoked in One; local copy sealed")
         else:
             add(harness, "hussh-one-link", INFO, "link state could not be checked")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "hussh-one-link", INFO, f"link probe unavailable: {e}")
 
 
@@ -497,7 +586,7 @@ def probe_source_library() -> None:
 
     lock_state = root / "vault-lock-state.json"
     try:
-        lock_payload = json.loads(lock_state.read_text(encoding="utf-8")) if lock_state.exists() else {}
+        lock_payload = json.loads(lock_state.read_text(encoding="utf-8-sig")) if lock_state.exists() else {}
     except (OSError, ValueError):
         lock_payload = {}
     if bool(lock_payload.get("locked")):
@@ -552,7 +641,7 @@ def probe_source_library() -> None:
 def _count_dir(path: Path, pattern: str = "*") -> int:
     try:
         return sum(1 for _ in path.glob(pattern))
-    except Exception:  # noqa: BLE001
+    except Exception:
         return 0
 
 
@@ -603,7 +692,7 @@ def probe_upstream_drift() -> None:
         return
     def git(*a: str) -> str:
         return subprocess.run(
-            ["git", "-C", str(REPO_ROOT), *a], capture_output=True, text=True, timeout=30
+            ["git", "-C", str(REPO_ROOT), *a], capture_output=True, text=True, timeout=30, check=False
         ).stdout.strip()
 
     remotes = git("remote")
@@ -611,7 +700,7 @@ def probe_upstream_drift() -> None:
         add(harness, "upstream-remote", WARN, "no 'upstream' remote configured")
         return
     subprocess.run(["git", "-C", str(REPO_ROOT), "fetch", "upstream", "--quiet"],
-                   capture_output=True, timeout=120)
+                   capture_output=True, timeout=120, check=False)
     behind = git("rev-list", "--count", "HEAD..upstream/main")
     ahead = git("rev-list", "--count", "upstream/main..HEAD")
     behind_n = int(behind) if behind.isdigit() else -1
@@ -634,12 +723,12 @@ def run_bash_doctor(quiet: bool) -> None:
     try:
         r = subprocess.run(
             ["bash", str(doctor)], capture_output=True, text=True, timeout=120,
-            env={**os.environ, "REQUIRE_SERVICES": "0"},
+            env={**os.environ, "REQUIRE_SERVICES": "0"}, check=False,
         )
         status = OK if r.returncode == 0 else FAIL
         tail = "\n".join((r.stdout or "").splitlines()[-3:])
         add(harness, "hussh-one-doctor.sh", status, f"exit={r.returncode}; {tail[:160]}")
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         add(harness, "hussh-one-doctor.sh", WARN, f"could not run: {e}")
 
 
@@ -650,7 +739,7 @@ _ICON = {OK: "✅", WARN: "⚠️ ", FAIL: "❌", INFO: "ℹ️ "}
 
 
 def render_markdown() -> str:
-    now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    now = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
     counts = {s: sum(1 for f in _findings if f["status"] == s) for s in (OK, WARN, FAIL, INFO)}
     lines = [
         "# 🤫 Hussh One — Self-Evolving Health & Harness Index",
@@ -701,12 +790,12 @@ def main() -> int:
     for p in probes:
         try:
             p()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             add("probe", getattr(p, "__name__", "?"), WARN, f"probe crashed: {e}")
     if not args.skip_fetch:
         try:
             probe_upstream_drift()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             add("fork", "upstream-drift", WARN, f"probe crashed: {e}")
     if not args.skip_doctor:
         run_bash_doctor(args.quiet)

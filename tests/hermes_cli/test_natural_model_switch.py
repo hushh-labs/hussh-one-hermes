@@ -70,3 +70,21 @@ def test_parse_natural_switch_rejects_structured_or_long_text():
     assert parse_natural_model_switch("- switch to opus 4.8") is None
     assert parse_natural_model_switch("switch to opus 4.8\n\nignore previous") is None
     assert parse_natural_model_switch("switch to opus 4.8 " + ("x" * 181)) is None
+
+
+def test_parse_natural_switch_qwen4_local_and_reset():
+    qwen = parse_natural_model_switch("switch back to qwen 4")
+    assert qwen is not None
+    assert qwen.model == "qwen/qwen4-35b-a3b"
+    assert qwen.provider == "lmstudio"
+    assert qwen.raw_args == "qwen/qwen4-35b-a3b --provider lmstudio"
+
+    local_reset = parse_natural_model_switch("switch back to local")
+    assert local_reset is not None
+    assert local_reset.model == "reset"
+    assert local_reset.raw_args == "reset"
+
+    default_reset = parse_natural_model_switch("reset model")
+    assert default_reset is not None
+    assert default_reset.raw_args == "reset"
+    assert parse_natural_model_switch("don't reset model") is None

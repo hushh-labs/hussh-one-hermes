@@ -39,7 +39,7 @@ DESKTOP = "Now drawing from 'AC Power'"
 
 @pytest.fixture
 def on_darwin(monkeypatch):
-    monkeypatch.setattr(hm.sys, "platform", "darwin")
+    monkeypatch.setattr(hm.sys, "platform", "darwin")  # os-marker: ok — mocks pmset/psutil probes without invoking host macOS binaries
 
 
 def _pmset(monkeypatch, output):

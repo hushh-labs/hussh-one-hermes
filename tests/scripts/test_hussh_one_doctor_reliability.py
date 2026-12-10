@@ -90,7 +90,7 @@ def test_doctor_main_is_silent_when_health_is_unchanged(tmp_path, monkeypatch, c
     doctor = _load_script("hussh-one-doctor-heal.py", "hussh_one_doctor_test_silent")
     monkeypatch.setattr(doctor, "STATE_PATH", tmp_path / "health" / "state.json")
     monkeypatch.setattr(doctor, "repository_root", lambda: ROOT)
-    monkeypatch.setattr(doctor, "heal_services", lambda: [])
+    monkeypatch.setattr(doctor, "heal_services", list)
     monkeypatch.setattr(doctor, "heal_session_bloat", lambda *_args: [])
     monkeypatch.setattr(doctor, "health_index", lambda *_args: {"findings": []})
 
@@ -104,7 +104,7 @@ def test_doctor_main_notifies_once_then_sends_one_recovery(tmp_path, monkeypatch
     doctor = _load_script("hussh-one-doctor-heal.py", "hussh_one_doctor_test_recovery")
     monkeypatch.setattr(doctor, "STATE_PATH", tmp_path / "health" / "state.json")
     monkeypatch.setattr(doctor, "repository_root", lambda: ROOT)
-    monkeypatch.setattr(doctor, "heal_services", lambda: [])
+    monkeypatch.setattr(doctor, "heal_services", list)
     monkeypatch.setattr(doctor, "heal_session_bloat", lambda *_args: [])
     health = {"findings": [{"status": "fail", "harness": "cron", "name": "wiki", "detail": "error"}]}
     monkeypatch.setattr(doctor, "health_index", lambda *_args: health)
@@ -153,7 +153,7 @@ def test_doctor_installer_copies_atomically_and_migrates_existing_job(tmp_path, 
 
 def test_dashboard_health_uses_reachable_watchdog_child_not_legacy_exit(monkeypatch):
     index = _load_script("hussh-one-health-index.py", "hussh_one_health_index_dashboard_test")
-    monkeypatch.setattr(index.sys, "platform", "darwin")
+    monkeypatch.setattr(index.sys, "platform", "darwin")  # os-marker: ok — mocks launchctl output without invoking host launchd
     monkeypatch.setattr(index.shutil, "which", lambda name: "/usr/bin/launchctl" if name == "launchctl" else None)
     monkeypatch.setattr(index, "_dashboard_reachable", lambda: True)
     monkeypatch.setattr(
@@ -196,3 +196,65 @@ def test_source_library_health_probe_reads_only_opaque_binding_cardinality(
     finding = index._findings[-1]
     assert finding["status"] == index.INFO
     assert "1 binding(s) configured" in finding["detail"]
+
+
+def test_doctor_heal_skips_retired_dashboard_service_when_webapp_enabled(tmp_path, monkeypatch):
+    doctor = _load_script("hussh-one-doctor-heal.py", "hussh_one_doctor_test_webapp_mode")
+    monkeypatch.setattr(doctor, "HERMES_HOME", tmp_path)
+    monkeypatch.delenv("HUSSH_ONE_WEBAPP_MODE", raising=False)
+
+    assert "ai.hussh-one.dashboard" in doctor.managed_core_services()
+
+    (tmp_path / "config.yaml").write_text(
+        "webapp:\n  enabled: true\n  host: 127.0.0.1\n  port: 9119\n",
+        encoding="utf-8",
+    )
+    assert "ai.hussh-one.dashboard" not in doctor.managed_core_services()
+    assert "ai.hermes.gateway" in doctor.managed_core_services()
+
+
+def test_doctor_heal_source_and_cron_mirror_stay_identical():
+    primary = (ROOT / "scripts" / "hussh-one-doctor-heal.py").read_text(encoding="utf-8")
+    cron_copy = (
+        ROOT / "scripts" / "hussh-one-cron" / "hussh_one_doctor_heal.py"
+    ).read_text(encoding="utf-8")
+    assert primary == cron_copy
+
+
+def test_health_index_reports_webapp_and_authenticates_whatsapp_bridge(tmp_path, monkeypatch):
+    index = _load_script("hussh-one-health-index.py", "hussh_one_health_index_webapp_test")
+    monkeypatch.setattr(index, "HERMES_HOME", tmp_path)
+    monkeypatch.delenv("HUSSH_ONE_WEBAPP_MODE", raising=False)
+    (tmp_path / "config.yaml").write_text(
+        "webapp:\n  enabled: true\n  host: 127.0.0.1\n  port: 9119\n",
+        encoding="utf-8",
+    )
+    session_dir = tmp_path / "whatsapp" / "session"
+    session_dir.mkdir(parents=True)
+    (session_dir / ".bridge-token").write_text("test-bridge-secret\n", encoding="utf-8")
+
+    seen_headers: dict[str, dict[str, str] | None] = {}
+
+    def fake_http_get(url: str, timeout: float = 3.0, headers: dict[str, str] | None = None):
+        seen_headers[url] = headers
+        if url.endswith(":8473/health"):
+            if headers == {"Authorization": "Bearer test-bridge-secret"}:
+                return 200, '{"status":"connected","healthy":true}'
+            return 401, '{"error":"Unauthorized"}'
+        if url.endswith(":8642/health"):
+            return 200, '{"status":"ok"}'
+        if url.endswith(":9119/"):
+            return 200, '<script>window.__HERMES_UI_SURFACE__="webapp";</script>'
+        return 0, "unreachable"
+
+    monkeypatch.setattr(index, "_port_open", lambda _host, port, timeout=1.5: port in {8473, 8642, 9119})
+    monkeypatch.setattr(index, "_http_get", fake_http_get)
+    index._findings.clear()
+
+    index.probe_listeners()
+
+    by_name = {f["name"]: f for f in index._findings}
+    assert by_name["whatsapp-bridge:8473"]["status"] == index.OK
+    assert seen_headers["http://127.0.0.1:8473/health"] == {"Authorization": "Bearer test-bridge-secret"}
+    assert by_name["webapp:9119"]["status"] == index.OK
+    assert "gateway-hosted" in by_name["webapp:9119"]["detail"]

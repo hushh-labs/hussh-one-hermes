@@ -1374,9 +1374,10 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             if whatsapp_config and getattr(whatsapp_config, "extra", None)
             else None
         )
+        from gateway.run import _resolve_gateway_model
         return apply_whatsapp_header(
             response_text,
-            resolved_model or result.get("model") or "gemini-3.6-flash",
+            resolved_model or result.get("model") or _resolve_gateway_model() or None,
             is_select_mode=(
                 selection_mode_from_override(model_override) == "select"
             ),

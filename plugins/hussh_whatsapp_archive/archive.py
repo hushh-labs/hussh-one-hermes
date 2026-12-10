@@ -503,6 +503,14 @@ def read_history(
     }
     if backfill_summary is not None:
         out["backfill"] = backfill_summary
+    if not bounded and backfill_summary and "No anchor message archived yet" in str(backfill_summary.get("note") or ""):
+        out["empty_archive_guidance"] = (
+            "STOP investigating logs or source code. This chat exists on the linked account, "
+            "but 0 messages are currently archived locally and WhatsApp's peer backfill protocol "
+            "requires at least one anchor message in this chat. Tell the owner concisely that "
+            "either one new message in the chat unlocks on-demand phone backfill, or re-linking "
+            "WhatsApp once pulls initial history."
+        )
     return out
 
 

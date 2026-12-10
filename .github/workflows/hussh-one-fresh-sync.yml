@@ -59,6 +59,7 @@ jobs:
           corepack pnpm@12.15.0 --filter @hermes/ink run build
           corepack pnpm@12.15.0 --filter hermes-tui run build
           corepack pnpm@12.15.0 --filter web run build
+          corepack pnpm@12.15.0 --filter @hermes/desktop run build:webapp
 
       - name: Verify the Hussh overlay end to end
         env:

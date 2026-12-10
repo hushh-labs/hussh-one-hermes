@@ -1234,12 +1234,16 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         if not body or not body.strip():
             return body
         try:
-            from gateway.run import _resolve_gateway_model
+            from gateway.run import _load_gateway_config, _resolve_gateway_model
             from hermes_cli.hussh_one_header import ensure_single_whatsapp_header
+            cfg = _load_gateway_config()
+            model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
             return ensure_single_whatsapp_header(
                 body,
-                _resolve_gateway_model() or None,
+                _resolve_gateway_model(cfg) or None,
                 is_select_mode=False,
+                provider=model_cfg.get("provider") or None,
+                base_url=model_cfg.get("base_url") or None,
                 config_prefix=self._reply_prefix,
             )
         except Exception as exc:
@@ -1688,13 +1692,17 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
         extra_cfg = getattr(pconfig, "extra", {}) or {}
         if (message or "").strip() or media_caption:
             try:
-                from gateway.run import _resolve_gateway_model
+                from gateway.run import _load_gateway_config, _resolve_gateway_model
                 from hermes_cli.hussh_one_header import ensure_single_whatsapp_header
+                cfg = _load_gateway_config()
+                model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
                 header_kwargs = {
                     "is_select_mode": False,
+                    "provider": model_cfg.get("provider") or None,
+                    "base_url": model_cfg.get("base_url") or None,
                     "config_prefix": extra_cfg.get("reply_prefix"),
                 }
-                model = _resolve_gateway_model() or None
+                model = _resolve_gateway_model(cfg) or None
                 if (message or "").strip():
                     message = ensure_single_whatsapp_header(message, model, **header_kwargs)
                 if media_caption:

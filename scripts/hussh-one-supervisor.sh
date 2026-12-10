@@ -15,6 +15,8 @@ DRY_RUN="${HUSSH_ONE_DRY_RUN:-0}"
 
 DASHBOARD_HOST="${HUSSH_ONE_DASHBOARD_HOST:-127.0.0.1}"
 DASHBOARD_PORT="${HUSSH_ONE_DASHBOARD_PORT:-9119}"
+DASHBOARD_HOST_EXPLICIT="${HUSSH_ONE_DASHBOARD_HOST:+1}"
+DASHBOARD_PORT_EXPLICIT="${HUSSH_ONE_DASHBOARD_PORT:+1}"
 WHATSAPP_PORT="${HUSSH_ONE_WHATSAPP_PORT:-8473}"
 OPEN_WEBUI_HOST="${HUSSH_ONE_OPEN_WEBUI_HOST:-}"
 OPEN_WEBUI_PORT="${HUSSH_ONE_OPEN_WEBUI_PORT:-}"
@@ -75,10 +77,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --host)
       DASHBOARD_HOST="${2:-}"
+      DASHBOARD_HOST_EXPLICIT=1
       shift 2
       ;;
     --dashboard-port)
       DASHBOARD_PORT="${2:-}"
+      DASHBOARD_PORT_EXPLICIT=1
       shift 2
       ;;
     --whatsapp-port)
@@ -167,6 +171,161 @@ if [[ "$DRY_RUN" != "1" && ! -x "$HERMES_BIN" ]]; then
   echo "hint: run scripts/hussh-one-bootstrap.sh first" >&2
   exit 1
 fi
+
+read_webapp_config_field() {
+  local field="$1"
+  local cfg="$HERMES_HOME/config.yaml"
+  [[ -r "$cfg" ]] || return 1
+  local py=""
+  if [[ -x "$HERMES_PYTHON_BIN" ]]; then
+    py="$HERMES_PYTHON_BIN"
+  elif command -v python3 >/dev/null 2>&1; then
+    py="$(command -v python3)"
+  fi
+  if [[ -n "$py" ]]; then
+    "$py" - "$cfg" "$field" <<'PY' 2>/dev/null || return 1
+import sys
+from pathlib import Path
+
+cfg_path = Path(sys.argv[1])
+field = sys.argv[2]
+text = cfg_path.read_text(encoding="utf-8", errors="replace")
+
+try:
+    import yaml  # type: ignore
+    data = yaml.safe_load(text) or {}
+    webapp = data.get("webapp") if isinstance(data, dict) else None
+    if isinstance(webapp, dict) and field in webapp and webapp[field] is not None:
+        val = webapp[field]
+        if isinstance(val, bool):
+            print("true" if val else "false")
+        else:
+            print(str(val).strip())
+        raise SystemExit(0)
+    raise SystemExit(1)
+except ImportError:
+    pass
+
+in_webapp = False
+for raw in text.splitlines():
+    stripped = raw.split("#", 1)[0].rstrip()
+    if not stripped:
+        continue
+    if not raw[:1].isspace():
+        in_webapp = stripped == "webapp:"
+        continue
+    if not in_webapp:
+        continue
+    key, sep, val = stripped.strip().partition(":")
+    if sep and key.strip() == field:
+        cleaned = val.strip().strip('"').strip("'")
+        if cleaned:
+            print(cleaned.lower() if field == "enabled" else cleaned)
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+    return 0
+  fi
+  return 1
+}
+
+webapp_enabled_in_config() {
+  case "${HUSSH_ONE_WEBAPP_MODE:-}" in
+    1|true|TRUE|yes|YES|on|ON) return 0 ;;
+    0|false|FALSE|no|NO|off|OFF) return 1 ;;
+  esac
+  local enabled=""
+  enabled="$(read_webapp_config_field enabled || true)"
+  case "$enabled" in
+    true|True|TRUE|yes|Yes|YES|1|on|ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if webapp_enabled_in_config; then
+  if [[ -z "$DASHBOARD_HOST_EXPLICIT" ]]; then
+    _webapp_host="$(read_webapp_config_field host || true)"
+    [[ -n "$_webapp_host" ]] && DASHBOARD_HOST="$_webapp_host"
+  fi
+  if [[ -z "$DASHBOARD_PORT_EXPLICIT" ]]; then
+    _webapp_port="$(read_webapp_config_field port || true)"
+    [[ "$_webapp_port" =~ ^[0-9]+$ ]] && DASHBOARD_PORT="$_webapp_port"
+  fi
+fi
+
+ensure_webapp_bundle() {
+  local index_html="$REPO_ROOT/apps/desktop/dist-webapp/index.html"
+  if [[ -f "$index_html" ]]; then
+    return 0
+  fi
+  log "Webapp renderer bundle missing; building apps/desktop/dist-webapp..."
+  run_cmd "$HERMES_BIN" webapp --build-only
+}
+
+retire_legacy_dashboard_service() {
+  local selected="$1"
+  retire_legacy_dashboard_watchdog
+  case "$selected" in
+    launchd)
+      local plist="$HOME/Library/LaunchAgents/${DASHBOARD_LABEL}.plist"
+      if command -v launchctl >/dev/null 2>&1; then
+        if [[ "$DRY_RUN" == "1" ]] || launchd_job_active; then
+          log "Retiring legacy launchd dashboard service ($DASHBOARD_LABEL); gateway hosts the Webapp."
+          run_cmd launchctl bootout "$(launchd_target)" >/dev/null 2>&1 || true
+        fi
+      fi
+      if [[ -f "$plist" ]]; then
+        if [[ "$DRY_RUN" == "1" ]]; then
+          log "dry-run: archive legacy launchd dashboard plist $plist"
+        else
+          mkdir -p "$HERMES_HOME/backups"
+          mv "$plist" "$HERMES_HOME/backups/${DASHBOARD_LABEL}.plist.retired-$(date +%Y%m%d-%H%M%S)"
+          log "Archived legacy dashboard plist to $HERMES_HOME/backups/"
+        fi
+      fi
+      ;;
+    systemd)
+      if command -v systemctl >/dev/null 2>&1 && { [[ "$DRY_RUN" == "1" ]] || systemd_job_active; }; then
+        log "Retiring legacy systemd dashboard unit ($DASHBOARD_UNIT); gateway hosts the Webapp."
+        run_cmd systemctl --user disable --now "$DASHBOARD_UNIT" >/dev/null 2>&1 || true
+      fi
+      ;;
+    screen)
+      stop_screen_session "$DASHBOARD_SCREEN"
+      ;;
+  esac
+}
+
+wait_for_webapp_port() {
+  local attempt
+  if [[ "$DRY_RUN" == "1" ]]; then
+    return 0
+  fi
+  for attempt in $(seq 1 30); do
+    if launchd_gateway_active && [[ -n "$(port_pids "$DASHBOARD_PORT")" ]]; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "error: gateway-hosted Webapp did not become healthy on port $DASHBOARD_PORT within 30 seconds" >&2
+  return 1
+}
+
+screen_start_gateway_only() {
+  if [[ "$DRY_RUN" != "1" ]] && ! command -v screen >/dev/null 2>&1; then
+    echo "error: screen is required for fallback manager mode" >&2
+    exit 1
+  fi
+  mkdir -p "$(dirname "$GATEWAY_LOG")"
+  stop_screen_session "$DASHBOARD_SCREEN"
+  stop_screen_session "$GATEWAY_SCREEN"
+  kill_port_listeners "$DASHBOARD_PORT"
+  kill_port_listeners "$WHATSAPP_PORT"
+  local shell_bin="${SHELL:-/bin/sh}"
+  local gateway_cmd
+  gateway_cmd="ulimit -n $(shell_quote "$SERVICE_NOFILE_LIMIT") >/dev/null 2>&1 || true; cd $(shell_quote "$REPO_ROOT") && while true; do $(shell_quote "$HERMES_BIN") gateway run --replace >> $(shell_quote "$GATEWAY_LOG") 2>> $(shell_quote "$GATEWAY_ERR_LOG"); rc=\$?; [ \$rc -eq 0 ] && exit 0; sleep 5; done"
+  run_cmd screen -dmS "$GATEWAY_SCREEN" "$shell_bin" -lc "$gateway_cmd"
+}
 
 export HERMES_HOME
 mkdir -p "$HERMES_HOME/logs"
@@ -363,6 +522,10 @@ systemd_gateway_active() {
 
 selected_dashboard_active() {
   local selected="$1"
+  if webapp_enabled_in_config; then
+    selected_gateway_active "$selected"
+    return $?
+  fi
   case "$selected" in
     launchd) launchd_job_active ;;
     systemd) systemd_job_active ;;
@@ -888,6 +1051,11 @@ port_status() {
 manager="$(detect_manager)"
 log "Hussh One supervisor manager: $manager"
 
+WEBAPP_MODE=0
+if webapp_enabled_in_config; then
+  WEBAPP_MODE=1
+fi
+
 if [[ "$manager" == "launchd" ]]; then
   case "$ACTION" in
     install|start|restart) retire_legacy_heartbeat ;;
@@ -899,12 +1067,24 @@ case "$ACTION" in
     require_no_conflicts "$manager"
     case "$manager" in
       launchd)
-        gateway_service install
-        launchd_bootstrap_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          ensure_webapp_bundle
+          gateway_service install
+        else
+          gateway_service install
+          launchd_bootstrap_dashboard
+        fi
         ;;
       systemd)
-        gateway_service install
-        systemd_install_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          ensure_webapp_bundle
+          gateway_service install
+        else
+          gateway_service install
+          systemd_install_dashboard
+        fi
         ;;
       s6)
         s6_action install
@@ -918,30 +1098,58 @@ case "$ACTION" in
     require_no_conflicts "$manager"
     case "$manager" in
       launchd)
-        launchd_start_gateway
-        launchd_start_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          ensure_webapp_bundle
+          launchd_start_gateway
+          wait_for_webapp_port
+        else
+          launchd_start_gateway
+          launchd_start_dashboard
+        fi
         ;;
       systemd)
-        gateway_service start
-        systemd_start_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          ensure_webapp_bundle
+          gateway_service start
+        else
+          gateway_service start
+          systemd_start_dashboard
+        fi
         ;;
       s6)
         s6_action start
         ;;
       screen)
-        screen_start
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          ensure_webapp_bundle
+          screen_start_gateway_only
+        else
+          screen_start
+        fi
         ;;
     esac
     ;;
   stop)
     case "$manager" in
       launchd)
-        launchd_stop_dashboard
-        gateway_service stop
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          gateway_service stop
+        else
+          launchd_stop_dashboard
+          gateway_service stop
+        fi
         ;;
       systemd)
-        systemd_stop_dashboard
-        gateway_service stop
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          gateway_service stop
+        else
+          systemd_stop_dashboard
+          gateway_service stop
+        fi
         ;;
       s6)
         s6_action stop
@@ -955,18 +1163,36 @@ case "$ACTION" in
     require_no_conflicts "$manager"
     case "$manager" in
       launchd)
-        launchd_start_gateway
-        launchd_start_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          ensure_webapp_bundle
+          launchd_start_gateway
+          wait_for_webapp_port
+        else
+          launchd_start_gateway
+          launchd_start_dashboard
+        fi
         ;;
       systemd)
-        gateway_service restart
-        systemd_start_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          retire_legacy_dashboard_service "$manager"
+          ensure_webapp_bundle
+          gateway_service restart
+        else
+          gateway_service restart
+          systemd_start_dashboard
+        fi
         ;;
       s6)
         s6_action restart
         ;;
       screen)
-        screen_start
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          ensure_webapp_bundle
+          screen_start_gateway_only
+        else
+          screen_start
+        fi
         ;;
     esac
     ;;
@@ -974,11 +1200,21 @@ case "$ACTION" in
     case "$manager" in
       launchd)
         gateway_service status || true
-        launchd_status_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          log "webapp: gateway-hosted ($(dashboard_url))"
+          log "dashboard launchd: retired (served by ai.hermes.gateway)"
+        else
+          launchd_status_dashboard
+        fi
         ;;
       systemd)
         gateway_service status || true
-        systemd_status_dashboard
+        if [[ "$WEBAPP_MODE" == "1" ]]; then
+          log "webapp: gateway-hosted ($(dashboard_url))"
+          log "dashboard systemd: retired (served by hermes-gateway.service)"
+        else
+          systemd_status_dashboard
+        fi
         ;;
       s6)
         s6_action status || true
@@ -987,17 +1223,29 @@ case "$ACTION" in
         screen_status
         ;;
     esac
-    port_status "$DASHBOARD_PORT" "dashboard"
+    if [[ "$WEBAPP_MODE" == "1" ]]; then
+      port_status "$DASHBOARD_PORT" "webapp"
+    else
+      port_status "$DASHBOARD_PORT" "dashboard"
+    fi
     port_status "$WHATSAPP_PORT" "whatsapp"
     port_status "$OPEN_WEBUI_PORT" "Open WebUI"
     open_webui_status "$manager"
-    log "dashboard url: $(dashboard_url)"
+    if [[ "$WEBAPP_MODE" == "1" ]]; then
+      log "webapp url: $(dashboard_url)"
+    else
+      log "dashboard url: $(dashboard_url)"
+    fi
     ;;
 esac
 
 if [[ "$ACTION" == "start" || "$ACTION" == "restart" ]]; then
   ensure_open_webui "$manager"
-  log "Hussh One dashboard: $(dashboard_url)"
+  if [[ "$WEBAPP_MODE" == "1" ]]; then
+    log "Hussh One Webapp: $(dashboard_url)"
+  else
+    log "Hussh One dashboard: $(dashboard_url)"
+  fi
   log "Hussh One gateway health: http://127.0.0.1:${WHATSAPP_PORT}/health"
   log "Hussh One Open WebUI: $(open_webui_url)"
 fi

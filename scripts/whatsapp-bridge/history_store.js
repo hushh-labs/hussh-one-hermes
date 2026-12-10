@@ -15,10 +15,37 @@
  */
 
 import { DatabaseSync } from 'node:sqlite';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 const STATUS_JIDS = new Set(['status@broadcast']);
+const APPLE_CORE_DATA_EPOCH_OFFSET = 978307200;
+
+function mapDesktopMessageType(code) {
+  switch (Number(code)) {
+    case 0:
+    case 7:
+      return { messageType: 'text', hasMedia: 0, mediaType: '' };
+    case 1:
+      return { messageType: 'image', hasMedia: 1, mediaType: 'image' };
+    case 2:
+      return { messageType: 'video', hasMedia: 1, mediaType: 'video' };
+    case 3:
+      return { messageType: 'audio', hasMedia: 1, mediaType: 'audio' };
+    case 4:
+      return { messageType: 'contact', hasMedia: 0, mediaType: '' };
+    case 5:
+      return { messageType: 'location', hasMedia: 0, mediaType: '' };
+    case 8:
+      return { messageType: 'document', hasMedia: 1, mediaType: 'document' };
+    case 15:
+      return { messageType: 'sticker', hasMedia: 1, mediaType: 'sticker' };
+    case 46:
+      return { messageType: 'poll', hasMedia: 0, mediaType: '' };
+    default:
+      return { messageType: 'other', hasMedia: 0, mediaType: '' };
+  }
+}
 
 function isIgnoredChatId(chatId) {
   const id = String(chatId || '').trim();
@@ -648,6 +675,223 @@ export class WhatsAppHistoryStore {
     }
   }
 
+  /**
+   * Optional one-time read-only import from macOS WhatsApp Desktop's local
+   * ChatStorage.sqlite into the canonical OS-independent history.db.
+   *
+   * Solves the upgraded-session bootstrap gap (already-paired devices that
+   * predate history.db have no Baileys anchor message yet). Preserves real
+   * ZSTANZAID message IDs so Baileys fetchMessageHistory() also gains valid
+   * anchors. Completely no-op on Linux/Windows or when Desktop is absent.
+   */
+  seedFromWhatsAppDesktop({ desktopDbPath = null, force = false } = {}) {
+    if (!force && this.getMeta('desktop_seed_completed') === '1') {
+      return { available: true, alreadySeeded: true, importedChats: 0, importedMessages: 0 };
+    }
+    const candidate = desktopDbPath
+      || (process.platform === 'darwin' && process.env.HOME
+        ? path.join(
+            process.env.HOME,
+            'Library',
+            'Group Containers',
+            'group.net.whatsapp.WhatsApp.shared',
+            'ChatStorage.sqlite'
+          )
+        : '');
+    if (!candidate || !existsSync(candidate)) {
+      return { available: false, skipped: true, importedChats: 0, importedMessages: 0 };
+    }
+
+    let desktopDb = null;
+    try {
+      desktopDb = new DatabaseSync(candidate, { readOnly: true });
+      const now = Math.floor(Date.now() / 1000);
+
+      // Push name directory (optional table)
+      const pushNames = new Map();
+      try {
+        for (const row of desktopDb.prepare('SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID IS NOT NULL').all()) {
+          const jid = String(row.ZJID || '').trim();
+          const name = String(row.ZPUSHNAME || '').trim();
+          if (jid && name) pushNames.set(jid, name);
+        }
+      } catch {}
+
+      // Group member lookup (Z_PK -> { jid, name })
+      const groupMembers = new Map();
+      try {
+        for (const row of desktopDb.prepare(
+          'SELECT Z_PK, ZMEMBERJID, ZCONTACTNAME, ZFIRSTNAME FROM ZWAGROUPMEMBER'
+        ).all()) {
+          const jid = String(row.ZMEMBERJID || '').trim();
+          const name = String(row.ZCONTACTNAME || row.ZFIRSTNAME || '').trim();
+          groupMembers.set(Number(row.Z_PK), { jid, name });
+        }
+      } catch {}
+
+      // Chat sessions (Z_PK -> { chatId, name, isGroup })
+      const chatByPk = new Map();
+      let importedChats = 0;
+      const chatRows = desktopDb.prepare(
+        'SELECT Z_PK, ZCONTACTJID, ZPARTNERNAME, ZSESSIONTYPE FROM ZWACHATSESSION WHERE ZCONTACTJID IS NOT NULL'
+      ).all();
+
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        for (const row of chatRows) {
+          const chatId = String(row.ZCONTACTJID || '').trim();
+          if (!chatId || isIgnoredChatId(chatId)) continue;
+          const isGroup = chatId.endsWith('@g.us') || Number(row.ZSESSIONTYPE) === 1;
+          const name = String(row.ZPARTNERNAME || '').trim();
+          chatByPk.set(Number(row.Z_PK), { chatId, name, isGroup });
+          this._stmtUpsertChat.run(chatId, name, isGroup ? 1 : 0, 0, now);
+          importedChats += 1;
+        }
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        try { this.db.exec('ROLLBACK;'); } catch {}
+        throw err;
+      }
+
+      // Import messages in bounded batches to avoid blocking WAL or memory spikes
+      const msgStmt = desktopDb.prepare(`
+        SELECT m.Z_PK, m.ZCHATSESSION, m.ZSTANZAID, m.ZISFROMME, m.ZMESSAGEDATE,
+               m.ZTEXT, m.ZPUSHNAME, m.ZFROMJID, m.ZGROUPMEMBER, m.ZMESSAGETYPE,
+               mi.ZTITLE AS media_title, mi.ZVCARDNAME AS vcard_name
+        FROM ZWAMESSAGE m
+        LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+        WHERE m.ZCHATSESSION IS NOT NULL
+        ORDER BY m.Z_PK ASC
+      `);
+
+      let importedMessages = 0;
+      const BATCH_SIZE = 5000;
+      let batchCount = 0;
+      const beginBatch = () => {
+        this.db.exec('BEGIN IMMEDIATE;');
+        batchCount = 0;
+      };
+      const commitBatch = () => {
+        if (batchCount > 0) {
+          this.db.exec('COMMIT;');
+          batchCount = 0;
+        }
+      };
+
+      beginBatch();
+      try {
+        for (const row of msgStmt.iterate()) {
+          const chat = chatByPk.get(Number(row.ZCHATSESSION));
+          if (!chat) continue;
+          const mapped = mapDesktopMessageType(row.ZMESSAGETYPE);
+          const textBody = String(row.ZTEXT || '').trim();
+          const mediaTitle = String(row.media_title || '').trim();
+          const vcardName = String(row.vcard_name || '').trim();
+
+          let body = textBody;
+          if (!body) {
+            if (mapped.messageType === 'contact' && vcardName) {
+              body = `[contact: ${vcardName}]`;
+            } else if (mapped.messageType === 'sticker') {
+              body = '[sticker]';
+            } else if (mapped.messageType === 'location') {
+              body = '[location]';
+            } else if (mapped.hasMedia && mediaTitle) {
+              body = mediaTitle;
+            } else if (!mapped.hasMedia) {
+              // Skip system/group-event/empty housekeeping rows with no text or media
+              continue;
+            }
+          }
+
+          const messageId = String(row.ZSTANZAID || '').trim() || `desktop-${row.Z_PK}`;
+          const fromMe = Number(row.ZISFROMME) === 1 ? 1 : 0;
+          const rawDate = Number(row.ZMESSAGEDATE);
+          const timestamp = Number.isFinite(rawDate) && rawDate > 0
+            ? Math.floor(rawDate + APPLE_CORE_DATA_EPOCH_OFFSET)
+            : 0;
+          if (timestamp <= 0) continue;
+
+          const gm = row.ZGROUPMEMBER != null ? groupMembers.get(Number(row.ZGROUPMEMBER)) : null;
+          const senderId = fromMe
+            ? 'me'
+            : String(gm?.jid || row.ZFROMJID || chat.chatId).trim();
+          const senderName = fromMe
+            ? ''
+            : String(row.ZPUSHNAME || gm?.name || pushNames.get(senderId) || '').trim();
+
+          const res = this._stmtInsertMsg.run(
+            chat.chatId,
+            messageId,
+            senderId,
+            senderName,
+            fromMe,
+            timestamp,
+            body,
+            mapped.messageType === 'other' ? 'text' : mapped.messageType,
+            mapped.hasMedia,
+            mapped.mediaType,
+            '',
+            mapped.messageType === 'document' ? mediaTitle : '',
+            '',
+            '',
+            null,
+          );
+          if (res.changes > 0) {
+            importedMessages += 1;
+          }
+          batchCount += 1;
+          if (batchCount >= BATCH_SIZE) {
+            this.db.exec('COMMIT;');
+            beginBatch();
+          }
+        }
+        commitBatch();
+      } catch (err) {
+        try { this.db.exec('ROLLBACK;'); } catch {}
+        throw err;
+      }
+
+      // Recompute exact chat counters and timestamp bounds in one pass
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        this.db.exec(`
+          UPDATE chats
+          SET
+            message_count = COALESCE((SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+            earliest_message_ts = COALESCE((SELECT MIN(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id AND m.timestamp > 0), 0),
+            last_message_ts = COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+            updated_at = ${now}
+          WHERE EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = chats.chat_id)
+        `);
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        try { this.db.exec('ROLLBACK;'); } catch {}
+        throw err;
+      }
+
+      this.setMeta('desktop_seed_completed', '1');
+      this.setMeta('desktop_seed_messages', String(importedMessages));
+      return {
+        available: true,
+        alreadySeeded: false,
+        importedChats,
+        importedMessages,
+      };
+    } catch (err) {
+      return {
+        available: true,
+        error: err.message,
+        importedChats: 0,
+        importedMessages: 0,
+      };
+    } finally {
+      if (desktopDb) {
+        try { desktopDb.close(); } catch {}
+      }
+    }
+  }
+
   stats() {
     const counts = this.db.prepare(
       'SELECT (SELECT COUNT(*) FROM chats) AS chats, (SELECT COUNT(*) FROM messages) AS messages'
@@ -658,6 +902,7 @@ export class WhatsAppHistoryStore {
       messages: counts?.messages || 0,
       bootstrapSyncCompleted: this.getMeta('bootstrap_sync_completed') === '1',
       bootstrapSync408Tripped: this.getMeta('bootstrap_sync_408_tripped') === '1',
+      desktopSeedCompleted: this.getMeta('desktop_seed_completed') === '1',
     };
   }
 

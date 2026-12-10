@@ -65,7 +65,7 @@ def _fake_probe(outputs: dict[str, str]):
 
 
 def _as_darwin(monkeypatch, outputs: dict[str, str]) -> None:
-    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")  # os-marker: ok — mocks sysctl/vm_stat probes without invoking host macOS binaries
     monkeypatch.setattr(host_metrics, "_run", _fake_probe(outputs))
 
 
@@ -291,7 +291,7 @@ class TestSystemStatsHardware:
     def test_endpoint_adds_brand_and_processor(self, monkeypatch) -> None:
         from hermes_cli.web_routers import status as status_router
 
-        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(sys, "platform", "darwin")  # os-marker: ok — mocks sysctl/vm_stat probes without invoking host macOS binaries
         monkeypatch.setattr(host_metrics, "_run", _fake_probe(_SYSCTL))
 
         info = status_router.get_system_stats()

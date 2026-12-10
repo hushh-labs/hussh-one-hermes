@@ -120,3 +120,57 @@ async def test_natural_model_switch_ignores_injected_shapes():
         is None
     )
     assert runner._handle_model_command.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_record_model_switch_marks_select_mode_for_header():
+    from types import SimpleNamespace
+    from gateway.slash_commands_model import GatewayModelCommandsMixin, _ModelSwitchContext
+
+    class _StubRunner(GatewayModelCommandsMixin):
+        pass
+
+    runner = _StubRunner()
+    runner._session_model_overrides = {}
+    runner._pending_model_notes = {}
+    runner.persistence = None
+    runner.async_session_store = SimpleNamespace(
+        set_model_override=AsyncMock(return_value=None)
+    )
+    runner._evict_cached_agent = lambda _key: None
+    runner._channel_override_for = lambda _source: None
+    runner._peek_session_state = lambda _key: None
+
+    ctx = _ModelSwitchContext(
+        session_key="whatsapp:owner:owner",
+        source=_source(),
+        config_path=None,
+        persist_global=False,
+        one_turn=False,
+        current_model="qwen/qwen4-35b-a3b",
+        current_provider="lmstudio",
+    )
+    result = SimpleNamespace(
+        new_model="claude-opus-4-8",
+        target_provider="google-vertex-claude",
+        provider_label="Google Vertex Claude",
+        api_key="gcp-sdk",
+        base_url="https://us-east5-aiplatform.googleapis.com/v1",
+        api_mode="anthropic_messages",
+        alias_endpoint_applied=False,
+        request_overrides={},
+        runtime_capabilities={},
+    )
+
+    err = await runner._record_model_switch(
+        result, ctx, source=_source(), one_turn=False, picker=False
+    )
+
+    assert err is None
+    override = runner._session_model_overrides["whatsapp:owner:owner"]
+    assert override["model"] == "claude-opus-4-8"
+    assert override["provider"] == "google-vertex-claude"
+    assert override["selection_mode"] == "select"
+    runner.async_session_store.set_model_override.assert_awaited_once_with(
+        "whatsapp:owner:owner", override
+    )

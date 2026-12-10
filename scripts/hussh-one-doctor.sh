@@ -14,6 +14,7 @@ REQUIRE_SERVICES=0
 LIVE_VERTEX=0
 DRY_RUN="${HUSSH_ONE_DRY_RUN:-0}"
 DASHBOARD_URL="${HUSSH_ONE_DASHBOARD_URL:-http://127.0.0.1:9119}"
+DASHBOARD_URL_EXPLICIT="${HUSSH_ONE_DASHBOARD_URL:+1}"
 WHATSAPP_HEALTH_URL="${HUSSH_ONE_WHATSAPP_HEALTH_URL:-http://127.0.0.1:8473/health}"
 OPEN_WEBUI_URL="${HUSSH_ONE_OPEN_WEBUI_URL:-}"
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
@@ -21,6 +22,8 @@ OPEN_WEBUI_LAUNCHER="${HUSSH_ONE_OPEN_WEBUI_LAUNCHER:-$HOME/.local/bin/start-ope
 
 FAILURES=0
 WARNINGS=0
+DOCTOR_TMP="$(mktemp -d)"
+trap 'rm -rf "$DOCTOR_TMP"' EXIT
 
 usage() {
   cat <<'USAGE'
@@ -128,6 +131,77 @@ hermes_bin() {
   fi
 }
 
+read_webapp_config_field() {
+  local field="$1"
+  local cfg="$HERMES_HOME/config.yaml"
+  [[ -r "$cfg" ]] || return 1
+  local py
+  py="$(python_bin)"
+  [[ -n "$py" ]] || return 1
+  "$py" - "$cfg" "$field" <<'PY' 2>/dev/null || return 1
+import sys
+from pathlib import Path
+
+cfg_path = Path(sys.argv[1])
+field = sys.argv[2]
+text = cfg_path.read_text(encoding="utf-8", errors="replace")
+
+try:
+    import yaml  # type: ignore
+    data = yaml.safe_load(text) or {}
+    webapp = data.get("webapp") if isinstance(data, dict) else None
+    if isinstance(webapp, dict) and field in webapp and webapp[field] is not None:
+        val = webapp[field]
+        if isinstance(val, bool):
+            print("true" if val else "false")
+        else:
+            print(str(val).strip())
+        raise SystemExit(0)
+    raise SystemExit(1)
+except ImportError:
+    pass
+
+in_webapp = False
+for raw in text.splitlines():
+    stripped = raw.split("#", 1)[0].rstrip()
+    if not stripped:
+        continue
+    if not raw[:1].isspace():
+        in_webapp = stripped == "webapp:"
+        continue
+    if not in_webapp:
+        continue
+    key, sep, val = stripped.strip().partition(":")
+    if sep and key.strip() == field:
+        cleaned = val.strip().strip('"').strip("'")
+        if cleaned:
+            print(cleaned.lower() if field == "enabled" else cleaned)
+            raise SystemExit(0)
+raise SystemExit(1)
+PY
+}
+
+webapp_enabled_in_config() {
+  case "${HUSSH_ONE_WEBAPP_MODE:-}" in
+    1|true|TRUE|yes|YES|on|ON) return 0 ;;
+    0|false|FALSE|no|NO|off|OFF) return 1 ;;
+  esac
+  local enabled=""
+  enabled="$(read_webapp_config_field enabled || true)"
+  case "$enabled" in
+    true|True|TRUE|yes|Yes|YES|1|on|ON) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+if webapp_enabled_in_config && [[ -z "$DASHBOARD_URL_EXPLICIT" ]]; then
+  _webapp_host="$(read_webapp_config_field host || true)"
+  _webapp_port="$(read_webapp_config_field port || true)"
+  _webapp_host="${_webapp_host:-127.0.0.1}"
+  [[ "$_webapp_port" =~ ^[0-9]+$ ]] || _webapp_port=9119
+  DASHBOARD_URL="http://${_webapp_host}:${_webapp_port}"
+fi
+
 check_branch_and_remote() {
   local branch origin default_branch
   branch="$(git branch --show-current 2>/dev/null || true)"
@@ -175,13 +249,13 @@ check_working_tree_mergeable() {
       "(see docs/hussh-one/operations/upgrading.md)."
     return
   fi
-  if git -C "$REPO_ROOT" grep -lI '^<<<<<<< ' -- '*.py' ':!tests/hermes_cli/test_hussh_one_merge_suite.py' >/tmp/hussh-one-conflict-markers.$$ 2>/dev/null; then
+  if git -C "$REPO_ROOT" grep -lI '^<<<<<<< ' -- '*.py' ':!tests/hermes_cli/test_hussh_one_merge_suite.py' >"$DOCTOR_TMP/conflict-markers" 2>/dev/null; then
     fail "unresolved '<<<<<<<' conflict marker(s) in tracked .py files:" \
-      "$(tr '\n' ' ' <"/tmp/hussh-one-conflict-markers.$$")"
+      "$(tr '\n' ' ' <"$DOCTOR_TMP/conflict-markers")"
   else
     pass "no in-progress merge or conflict markers in the working tree"
   fi
-  rm -f "/tmp/hussh-one-conflict-markers.$$"
+  rm -f "$DOCTOR_TMP/conflict-markers"
 }
 
 check_cli_importable() {
@@ -191,14 +265,14 @@ check_cli_importable() {
     warn "no python interpreter found to smoke-test hermes_cli.main import"
     return
   fi
-  if (cd "$REPO_ROOT" && "$py" -c "import hermes_cli.main" >/tmp/hussh-one-cli-import.$$ 2>&1); then
+  if (cd "$REPO_ROOT" && "$py" -c "import hermes_cli.main" >"$DOCTOR_TMP/cli-import" 2>&1); then
     pass "hermes_cli.main imports cleanly (the gateway can actually restart)"
   else
     fail "hermes_cli.main failed to import — the gateway cannot restart" \
       "right now, even if the currently-running process still looks" \
-      "healthy: $(tail -3 "/tmp/hussh-one-cli-import.$$" | tr '\n' ' ')"
+      "healthy: $(tail -3 "$DOCTOR_TMP/cli-import" | tr '\n' ' ')"
   fi
-  rm -f "/tmp/hussh-one-cli-import.$$"
+  rm -f "$DOCTOR_TMP/cli-import"
 }
 
 check_required_files() {
@@ -231,12 +305,12 @@ check_required_files() {
 check_legacy_branding() {
   local legacy_pattern
   legacy_pattern='hushh''-puppy|hussh ''puppy|HUSSH''_PUPPY'
-  if rg -n "$legacy_pattern" --glob '!tests/hermes_cli/test_hussh_one_branding.py' >/tmp/hussh-one-branding.$$ 2>/dev/null; then
-    cat /tmp/hussh-one-branding.$$
-    rm -f /tmp/hussh-one-branding.$$
+  if rg -n "$legacy_pattern" --glob '!tests/hermes_cli/test_hussh_one_branding.py' >"$DOCTOR_TMP/branding" 2>/dev/null; then
+    cat "$DOCTOR_TMP/branding"
+    rm -f "$DOCTOR_TMP/branding"
     fail "legacy ""Hussh ""puppy branding text remains in tracked files"
   else
-    rm -f /tmp/hussh-one-branding.$$
+    rm -f "$DOCTOR_TMP/branding"
     pass "legacy puppy branding strings are absent"
   fi
 }
@@ -327,14 +401,14 @@ check_supervisor_status() {
   if [[ "$DRY_RUN" == "1" ]]; then
     args+=(--dry-run)
   fi
-  if "${args[@]}" >/tmp/hussh-one-supervisor.$$ 2>/tmp/hussh-one-supervisor-err.$$; then
+  if "${args[@]}" >"$DOCTOR_TMP/supervisor" 2>"$DOCTOR_TMP/supervisor-err"; then
     pass "supervisor status command completed"
-    sed 's/^/  /' /tmp/hussh-one-supervisor.$$
+    sed 's/^/  /' "$DOCTOR_TMP/supervisor"
   else
     warn "supervisor status command reported a problem"
-    sed 's/^/  /' /tmp/hussh-one-supervisor-err.$$ >&2
+    sed 's/^/  /' "$DOCTOR_TMP/supervisor-err" >&2
   fi
-  rm -f /tmp/hussh-one-supervisor.$$ /tmp/hussh-one-supervisor-err.$$
+  rm -f "$DOCTOR_TMP/supervisor" "$DOCTOR_TMP/supervisor-err"
 }
 
 check_boot_persistence() {
@@ -362,13 +436,32 @@ check_boot_persistence() {
   # fire at user LOGIN, not raw power-on; without autologin that means "log
   # back in after restart", which is the accurate claim to make, not
   # "survives a cold boot before anyone signs in".
+  local webapp_mode=0
+  if webapp_enabled_in_config; then
+    webapp_mode=1
+  fi
+
   local pairs=(
     "ai.hermes.gateway:ai.hermes.gateway.plist"
-    "ai.hussh-one.dashboard:ai.hussh-one.dashboard.plist"
     "ai.hushh.one.litellm-proxy:ai.hushh.one.litellm-proxy.plist"
     "ai.hushh.one.litellm-shim:ai.hushh.one.litellm-shim.plist"
     "ai.openwebui.hermes:ai.openwebui.hermes.plist"
   )
+  if [[ "$webapp_mode" != "1" ]]; then
+    pairs=(
+      "ai.hermes.gateway:ai.hermes.gateway.plist"
+      "ai.hussh-one.dashboard:ai.hussh-one.dashboard.plist"
+      "ai.hushh.one.litellm-proxy:ai.hushh.one.litellm-proxy.plist"
+      "ai.hushh.one.litellm-shim:ai.hushh.one.litellm-shim.plist"
+      "ai.openwebui.hermes:ai.openwebui.hermes.plist"
+    )
+  else
+    if launchctl print "gui/$(id -u)/ai.hussh-one.dashboard" >/dev/null 2>&1; then
+      warn "boot-persistence: legacy ai.hussh-one.dashboard is still loaded alongside gateway-hosted Webapp — run scripts/hussh-one-supervisor.sh restart to retire it"
+    else
+      pass "boot-persistence: gateway-hosted Webapp owned by ai.hermes.gateway (legacy ai.hussh-one.dashboard retired)"
+    fi
+  fi
 
   local pair label plist_file plist_path run_at_load
   for pair in "${pairs[@]}"; do
@@ -417,10 +510,12 @@ check_dashboard_chat() {
     fi
     return 0
   fi
-  if [[ "$html" == *"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true"* ]]; then
+  if [[ "$html" == *'window.__HERMES_UI_SURFACE__="webapp"'* && "$html" == *"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true"* ]]; then
+    pass "gateway-hosted Webapp is healthy at $DASHBOARD_URL"
+  elif [[ "$html" == *"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__=true"* ]]; then
     pass "dashboard embedded chat flag is enabled"
   else
-    fail "dashboard reachable but embedded chat flag is not true; start with hermes dashboard --tui"
+    fail "dashboard reachable but embedded chat flag is not true; start with hermes webapp or scripts/hussh-one-restart.sh"
   fi
 }
 
@@ -455,10 +550,15 @@ check_whatsapp_health() {
     warn "curl unavailable; WhatsApp health skipped"
     return 0
   fi
-  local body token_file
+  local body token_file=""
   local -a curl_args=(-fsS --max-time 2)
-  token_file="$HERMES_HOME/whatsapp/session/bridge.token"
-  if [[ -r "$token_file" ]]; then
+  for candidate in "$HERMES_HOME/whatsapp/session/.bridge-token" "$HERMES_HOME/whatsapp/session/bridge.token"; do
+    if [[ -r "$candidate" ]]; then
+      token_file="$candidate"
+      break
+    fi
+  done
+  if [[ -n "$token_file" ]]; then
     curl_args+=(-H "Authorization: Bearer $(tr -d '\r\n' <"$token_file")")
   fi
   body="$(curl "${curl_args[@]}" "$WHATSAPP_HEALTH_URL" 2>/dev/null || true)"
@@ -519,14 +619,14 @@ run_live_vertex_smoke() {
     return 0
   fi
   for model in claude-opus-4-8 claude-sonnet-4-6; do
-    if "$hermes" chat --provider=google-vertex-claude -m "$model" -q "reply with ok" >/tmp/hussh-one-vertex.$$ 2>/tmp/hussh-one-vertex-err.$$; then
+    if "$hermes" chat --provider=google-vertex-claude -m "$model" -q "reply with ok" >"$DOCTOR_TMP/vertex" 2>"$DOCTOR_TMP/vertex-err"; then
       pass "live Vertex smoke passed for $model"
     else
       warn "live Vertex smoke failed for $model"
-      sed 's/^/  /' /tmp/hussh-one-vertex-err.$$ >&2
+      sed 's/^/  /' "$DOCTOR_TMP/vertex-err" >&2
     fi
   done
-  rm -f /tmp/hussh-one-vertex.$$ /tmp/hussh-one-vertex-err.$$
+  rm -f "$DOCTOR_TMP/vertex" "$DOCTOR_TMP/vertex-err"
 }
 
 check_copilot_byok() {
@@ -704,13 +804,13 @@ check_changelog_freshness() {
     return 0
   fi
   local python_bin="${PYTHON:-python3}"
-  if "$python_bin" "$checker" >/tmp/hussh-one-changelog.$$ 2>&1; then
-    pass "changelog current ($(tail -1 /tmp/hussh-one-changelog.$$))"
+  if "$python_bin" "$checker" >"$DOCTOR_TMP/changelog" 2>&1; then
+    pass "changelog current ($(tail -1 "$DOCTOR_TMP/changelog"))"
   else
     warn "changelog stale — undocumented Hussh-One commits found:"
-    sed 's/^/  /' /tmp/hussh-one-changelog.$$ >&2
+    sed 's/^/  /' "$DOCTOR_TMP/changelog" >&2
   fi
-  rm -f /tmp/hussh-one-changelog.$$
+  rm -f "$DOCTOR_TMP/changelog"
 }
 
 check_branch_and_remote

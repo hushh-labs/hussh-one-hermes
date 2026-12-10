@@ -37,7 +37,7 @@ CORE_SERVICES = (
 
 def _read_runtime_metadata() -> dict[str, Any]:
     try:
-        data = json.loads(RUNTIME_METADATA.read_text(encoding="utf-8"))
+        data = json.loads(RUNTIME_METADATA.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         return {}
     return data if isinstance(data, dict) else {}
@@ -71,16 +71,18 @@ def python_bin(repo_root: Path) -> str:
 
 def run(command: list[str], *, timeout: int = 120) -> tuple[int, str, str]:
     try:
-        result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+        result = subprocess.run(
+            command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
+        )
         return result.returncode, result.stdout or "", result.stderr or ""
     except subprocess.TimeoutExpired:
         return 124, "", "timeout"
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return 1, "", str(exc)
 
 
 def health_index(repo_root: Path, interpreter: str) -> dict[str, Any] | None:
-    code, stdout, _stderr = run(
+    _code, stdout, _stderr = run(
         [
             interpreter,
             str(repo_root / "scripts" / "hussh-one-health-index.py"),
@@ -114,12 +116,54 @@ def _launchd_state(label: str) -> str:
     return "unknown"
 
 
+def _webapp_enabled() -> bool:
+    """Return True when the v1.0+ gateway-hosted Webapp replaces ai.hussh-one.dashboard."""
+    override = os.environ.get("HUSSH_ONE_WEBAPP_MODE", "").strip().lower()
+    if override in {"1", "true", "yes", "on"}:
+        return True
+    if override in {"0", "false", "no", "off"}:
+        return False
+    cfg_path = HERMES_HOME / "config.yaml"
+    if not cfg_path.is_file():
+        return False
+    text = cfg_path.read_text(encoding="utf-8-sig", errors="replace")
+    try:
+        import yaml  # type: ignore
+
+        data = yaml.safe_load(text)
+        if isinstance(data, dict) and isinstance(data.get("webapp"), dict):
+            return bool(data["webapp"].get("enabled", False))
+    except (ImportError, ValueError, TypeError, AttributeError):
+        data = None
+    in_webapp = False
+    for raw in text.splitlines():
+        stripped = raw.split("#", 1)[0].rstrip()
+        if not stripped:
+            continue
+        if not raw[:1].isspace():
+            in_webapp = stripped == "webapp:"
+            continue
+        if not in_webapp:
+            continue
+        key, sep, val = stripped.strip().partition(":")
+        if sep and key.strip() == "enabled":
+            return val.strip().strip('"').strip("'").lower() in {"true", "yes", "1", "on"}
+    return False
+
+
+def managed_core_services() -> tuple[str, ...]:
+    """Return the active launchd services owned by this installation."""
+    if _webapp_enabled():
+        return tuple(label for label in CORE_SERVICES if label != "ai.hussh-one.dashboard")
+    return CORE_SERVICES
+
+
 def heal_services() -> list[tuple[str, str]]:
     """Request a restart only for a non-running managed service."""
     unresolved: list[tuple[str, str]] = []
     if sys.platform != "darwin":
         return unresolved
-    for label in CORE_SERVICES:
+    for label in managed_core_services():
         before = _launchd_state(label)
         if before == "running":
             continue
@@ -185,7 +229,7 @@ def health_failures(health: dict[str, Any]) -> list[tuple[str, str]]:
 
 def load_state() -> dict[str, Any]:
     try:
-        data = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        data = json.loads(STATE_PATH.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError):
         return {"schema": 1, "active": {}}
     if not isinstance(data, dict) or not isinstance(data.get("active"), dict):

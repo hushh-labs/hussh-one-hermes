@@ -483,7 +483,7 @@ def test_host_memory_prefers_psutil(monkeypatch):
 
 def test_host_memory_falls_back_to_macos_system_tools(monkeypatch):
     monkeypatch.setitem(sys.modules, "psutil", None)
-    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")  # os-marker: ok — mocks host memory subprocess probes without invoking host macOS binaries
 
     def fake_probe(argv, **_kwargs):
         if argv[0] == "sysctl":
@@ -503,7 +503,7 @@ def test_host_memory_falls_back_to_macos_system_tools(monkeypatch):
 
 def test_host_memory_is_empty_when_the_free_percentage_is_unreadable(monkeypatch):
     monkeypatch.setitem(sys.modules, "psutil", None)
-    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "platform", "darwin")  # os-marker: ok — mocks host memory subprocess probes without invoking host macOS binaries
 
     def fake_probe(argv, **_kwargs):
         if argv[0] == "sysctl":

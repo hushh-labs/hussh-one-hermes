@@ -140,6 +140,9 @@ def test_bootstrap_documents_safe_gcp_and_whatsapp_setup():
     assert "install_daily_updater" in text
     assert "hussh-one-upstream-update.sh" in text
     assert "--no-daily-updater" in text
+    assert "build:webapp" in text
+    assert "webapp.enabled true" in text
+    assert "webapp.port 9119" in text
 
 
 def test_daily_updater_preserves_the_single_hussh_one_trunk_contract():
@@ -174,6 +177,7 @@ def test_each_main_push_runs_the_fresh_hussh_one_sync_verification():
     assert 'scripts/hussh-one-upstream-update.sh --check' in workflow
     assert "scripts/hussh-one-guard.sh" in workflow
     assert "pnpm@12.15.0" in workflow
+    assert "build:webapp" in workflow
     # The guard runs `rg` and delegates tests to scripts/run_tests.sh, which
     # intentionally requires a project virtualenv with pytest. CI must create
     # those prerequisites instead of relying on runner-global tools.
@@ -545,3 +549,44 @@ def test_installers_clone_canonical_hussh_one_repository():
     assert expected in powershell
     assert stale not in shell
     assert stale not in powershell
+
+
+def test_supervisor_webapp_mode_retires_legacy_dashboard_and_hosts_via_gateway(tmp_path):
+    hermes_home = tmp_path / "home"
+    hermes_home.mkdir(parents=True)
+    (hermes_home / "config.yaml").write_text(
+        "webapp:\n  enabled: true\n  host: 127.0.0.1\n  port: 9119\n",
+        encoding="utf-8",
+    )
+    env = {
+        "HUSSH_ONE_DRY_RUN": "1",
+        "HERMES_HOME": str(hermes_home),
+        "HERMES_BIN": str(tmp_path / "bin" / "hermes"),
+    }
+
+    restart = run_script(
+        "bash",
+        "scripts/hussh-one-supervisor.sh",
+        "restart",
+        "--manager",
+        "launchd",
+        "--dry-run",
+        env=env,
+    )
+    assert restart.returncode == 0, restart.stderr
+    assert "Retiring legacy launchd dashboard service" in restart.stdout
+    assert "write launchd plist" not in restart.stdout
+    assert "Hussh One Webapp: http://127.0.0.1:9119" in restart.stdout
+
+    status = run_script(
+        "bash",
+        "scripts/hussh-one-supervisor.sh",
+        "status",
+        "--manager",
+        "launchd",
+        "--dry-run",
+        env=env,
+    )
+    assert status.returncode == 0, status.stderr
+    assert "webapp: gateway-hosted (http://127.0.0.1:9119)" in status.stdout
+    assert "dashboard launchd: retired (served by ai.hermes.gateway)" in status.stdout

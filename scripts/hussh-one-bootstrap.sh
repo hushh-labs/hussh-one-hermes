@@ -190,6 +190,17 @@ resolve_pnpm_cmd() {
   if [[ -f "$REPO_ROOT/pm/lock.json" ]]; then
     pinned="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('pnpm') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
   fi
+  # Prefer the Hermes PM-managed pnpm/node toolchain under HERMES_HOME/tools when present.
+  local tools_dir="$HERMES_HOME/tools"
+  if [[ -n "$pinned" && -d "$tools_dir" ]]; then
+    local tool_pnpm
+    for tool_pnpm in "$tools_dir"/pnpm-"${pinned}"*/pnpm; do
+      if [[ -x "$tool_pnpm" ]]; then
+        printf '%s\n' "$tool_pnpm"
+        return 0
+      fi
+    done
+  fi
   if command -v pnpm >/dev/null 2>&1; then
     if [[ -z "$pinned" || "$(pnpm --version 2>/dev/null || true)" == "$pinned" ]]; then
       printf '%s\n' "pnpm"
@@ -237,11 +248,33 @@ build_node_project() {
   run_cmd "${npm[@]}" --prefix "$dir" run "$script"
 }
 
+prepend_hermes_tools_to_path() {
+  local tools_dir="$HERMES_HOME/tools"
+  [[ -d "$tools_dir" ]] || return 0
+  local pinned_node="" pinned_pnpm="" dir=""
+  if [[ -f "$REPO_ROOT/pm/lock.json" ]]; then
+    pinned_node="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('node') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
+    pinned_pnpm="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('pnpm') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
+  fi
+  if [[ -n "$pinned_pnpm" ]]; then
+    for dir in "$tools_dir"/pnpm-"${pinned_pnpm}"*; do
+      [[ -x "$dir/pnpm" ]] && PATH="$dir:$PATH" && break
+    done
+  fi
+  if [[ -n "$pinned_node" ]]; then
+    for dir in "$tools_dir"/node-"${pinned_node}"*/bin; do
+      [[ -x "$dir/node" ]] && PATH="$dir:$PATH" && break
+    done
+  fi
+  export PATH
+}
+
 build_assets() {
   if [[ "$SKIP_BUILD" == "1" ]]; then
     log "Frontend build skipped."
     return 0
   fi
+  prepend_hermes_tools_to_path
   if [[ -f "$REPO_ROOT/pnpm-lock.yaml" ]]; then
     local pnpm_spec
     local -a pnpm_cmd=()
@@ -255,6 +288,9 @@ build_assets() {
     run_cmd "${pnpm_cmd[@]}" --filter @hermes/ink run build
     run_cmd "${pnpm_cmd[@]}" --filter hermes-tui run build
     run_cmd "${pnpm_cmd[@]}" --filter web run build
+    if [[ -f "$REPO_ROOT/apps/desktop/scripts/build-webapp.mjs" ]]; then
+      run_cmd "${pnpm_cmd[@]}" --filter @hermes/desktop run build:webapp
+    fi
     return 0
   fi
   local -a npm=()
@@ -313,6 +349,29 @@ set_config_defaults() {
   fi
   run_cmd "$hermes" config set display.skin hussh-one
   run_cmd "$hermes" config set dashboard.theme hussh-one
+
+  # Gateway-hosted Webapp (v1.0+) is the default Hussh One browser surface on
+  # loopback port 9119. Preserve an explicit operator opt-out or custom port.
+  local webapp_enabled="" webapp_host="" webapp_port=""
+  if [[ "$DRY_RUN" != "1" ]]; then
+    webapp_enabled="$("$hermes" config get webapp.enabled 2>/dev/null || true)"
+    webapp_host="$("$hermes" config get webapp.host 2>/dev/null || true)"
+    webapp_port="$("$hermes" config get webapp.port 2>/dev/null || true)"
+    [[ "$webapp_enabled" == "Config key not set:"* ]] && webapp_enabled=""
+    [[ "$webapp_host" == "Config key not set:"* ]] && webapp_host=""
+    [[ "$webapp_port" == "Config key not set:"* ]] && webapp_port=""
+  fi
+  if [[ "$webapp_enabled" != "false" && "$webapp_enabled" != "False" ]]; then
+    run_cmd "$hermes" config set webapp.enabled true
+    if [[ -z "$webapp_host" ]]; then
+      run_cmd "$hermes" config set webapp.host 127.0.0.1
+    fi
+    if [[ -z "$webapp_port" ]]; then
+      run_cmd "$hermes" config set webapp.port 9119
+    fi
+  else
+    log "Preserving explicit webapp.enabled=$webapp_enabled setting"
+  fi
 
   # Gemini is the first-install default, not a bootstrap mandate. A profile
   # may deliberately use a native LM Studio endpoint (or another configured

@@ -1589,6 +1589,16 @@ app.get('/archive/search', (req, res) => {
   res.json({ success: true, query, chatId: resolvedChatId, matches });
 });
 
+// Optional one-time read-only seed from local WhatsApp Desktop storage into history.db
+app.post('/archive/seed-desktop', (req, res) => {
+  if (!historyStore) {
+    return res.status(503).json({ error: 'History archive store is unavailable' });
+  }
+  const force = Boolean(req.body?.force);
+  const result = historyStore.seedFromWhatsAppDesktop({ force });
+  res.json({ success: !result.error, ...result, archive: historyStore.stats() });
+});
+
 // Bounded on-demand peer history backfill via Baileys sock.fetchMessageHistory()
 app.post('/archive/backfill', async (req, res) => {
   if (!historyStore) {
@@ -1623,9 +1633,16 @@ app.post('/archive/backfill', async (req, res) => {
   let pagesRequested = 0;
   let note = '';
   for (let i = 0; i < pages; i += 1) {
-    const anchor = historyStore.getOldestAnchor(chat.chat_id);
+    let anchor = historyStore.getOldestAnchor(chat.chat_id);
+    if (!anchor && historyStore.getMeta('desktop_seed_completed') !== '1') {
+      const seed = historyStore.seedFromWhatsAppDesktop();
+      if (seed.importedMessages > 0) {
+        totalAdded += seed.importedMessages;
+        anchor = historyStore.getOldestAnchor(chat.chat_id);
+      }
+    }
     if (!anchor) {
-      note = 'No anchor message archived yet for this chat. Once at least one message arrives (or after a one-time --resync-history bootstrap), on-demand backfill can paginate older messages from your phone.';
+      note = 'No anchor message archived yet for this chat. WhatsApp on-demand phone backfill requires at least one archived message anchor in the chat (existing links created before local archiving do not receive past messages until a new message arrives in that chat or WhatsApp is freshly re-linked).';
       break;
     }
     const oldestKey = {
@@ -1768,6 +1785,22 @@ if (PAIR_ONLY) {
   const server = app.listen(PORT, '127.0.0.1', () => {
     console.log(`🌉 WhatsApp bridge listening on port ${PORT} (mode: ${WHATSAPP_MODE})`);
     console.log(`📁 Session stored in: ${SESSION_DIR}`);
+    if (historyStore) {
+      setImmediate(() => {
+        try {
+          const seed = historyStore.seedFromWhatsAppDesktop();
+          if (seed.importedMessages > 0) {
+            console.log(
+              `[bridge] Seeded ${seed.importedMessages} historical WhatsApp message(s) across ${seed.importedChats} chat(s) from local WhatsApp Desktop archive.`
+            );
+          } else if (seed.error) {
+            console.warn('[bridge] Optional local WhatsApp Desktop archive seed skipped:', seed.error);
+          }
+        } catch (err) {
+          console.warn('[bridge] Optional local WhatsApp Desktop archive seed skipped:', err.message);
+        }
+      });
+    }
     if (ALLOWED_USERS.size > 0) {
       console.log(`🔒 Allowed users: ${Array.from(ALLOWED_USERS).join(', ')}`);
     } else if (WHATSAPP_MODE === 'self-chat') {

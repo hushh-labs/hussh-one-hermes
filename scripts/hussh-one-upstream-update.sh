@@ -68,8 +68,30 @@ python_bin() {
   fi
 }
 
+prepend_hermes_tools_to_path() {
+  local tools_dir="$HERMES_HOME/tools"
+  [[ -d "$tools_dir" ]] || return 0
+  local pinned_node="" pinned_pnpm="" dir=""
+  if [[ -f "$REPO_ROOT/pm/lock.json" ]]; then
+    pinned_node="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('node') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
+    pinned_pnpm="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('pnpm') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
+  fi
+  if [[ -n "$pinned_pnpm" ]]; then
+    for dir in "$tools_dir"/pnpm-"${pinned_pnpm}"*; do
+      [[ -x "$dir/pnpm" ]] && PATH="$dir:$PATH" && break
+    done
+  fi
+  if [[ -n "$pinned_node" ]]; then
+    for dir in "$tools_dir"/node-"${pinned_node}"*/bin; do
+      [[ -x "$dir/node" ]] && PATH="$dir:$PATH" && break
+    done
+  fi
+  export PATH
+}
+
 resolve_pnpm_cmd() {
   local pinned=""
+  prepend_hermes_tools_to_path
   if [[ -f "$REPO_ROOT/pm/lock.json" ]]; then
     pinned="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('pnpm') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
   fi
@@ -93,6 +115,7 @@ resolve_pnpm_cmd() {
 refresh_runtime_dependencies() {
   local python uv pnpm_spec
   local -a pnpm_cmd=()
+  prepend_hermes_tools_to_path
   python="$(python_bin)"
   [[ -n "$python" && -x "$python" ]] || die "repository .venv Python is required for an update"
   if [[ -f "$REPO_ROOT/pnpm-lock.yaml" ]]; then
@@ -126,7 +149,10 @@ refresh_runtime_dependencies() {
     "${pnpm_cmd[@]}" install --frozen-lockfile || return
     "${pnpm_cmd[@]}" --filter @hermes/ink run build || return
     "${pnpm_cmd[@]}" --filter hermes-tui run build || return
-    "${pnpm_cmd[@]}" --filter web run build
+    "${pnpm_cmd[@]}" --filter web run build || return
+    if [[ -f "$REPO_ROOT/apps/desktop/scripts/build-webapp.mjs" ]]; then
+      "${pnpm_cmd[@]}" --filter @hermes/desktop run build:webapp
+    fi
   else
     "${pnpm_cmd[@]}" ci || return
     "${pnpm_cmd[@]}" run build --workspace @hermes/ink || return

@@ -167,3 +167,83 @@ def test_containers_schema_and_legacy_capsules_compat():
     assert modern.trigger_condition.who == "owner_only"
     assert modern.trigger_tokens == ["@OneTeam"]
     assert len(list_containers(cfg)) == 2
+
+
+def test_desktop_seed_populates_archive_and_anchors_idempotently(tmp_path):
+    import shutil
+    import subprocess
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        pytest.skip("node not installed")
+
+    desktop_db = tmp_path / "ChatStorage.sqlite"
+    conn = sqlite3.connect(str(desktop_db))
+    conn.executescript(
+        """
+        CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT, ZPUSHNAME TEXT);
+        CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT, ZCONTACTNAME TEXT, ZFIRSTNAME TEXT);
+        CREATE TABLE ZWACHATSESSION (Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, ZPARTNERNAME TEXT, ZSESSIONTYPE INTEGER);
+        CREATE TABLE ZWAMEDIAITEM (Z_PK INTEGER PRIMARY KEY, ZTITLE TEXT, ZVCARDNAME TEXT);
+        CREATE TABLE ZWAMESSAGE (
+            Z_PK INTEGER PRIMARY KEY,
+            ZCHATSESSION INTEGER,
+            ZSTANZAID TEXT,
+            ZISFROMME INTEGER,
+            ZMESSAGEDATE REAL,
+            ZTEXT TEXT,
+            ZPUSHNAME TEXT,
+            ZFROMJID TEXT,
+            ZGROUPMEMBER INTEGER,
+            ZMESSAGETYPE INTEGER,
+            ZMEDIAITEM INTEGER
+        );
+        """
+    )
+    conn.execute("INSERT INTO ZWAPROFILEPUSHNAME VALUES ('91999@s.whatsapp.net', 'Aarav')")
+    conn.execute("INSERT INTO ZWAGROUPMEMBER VALUES (10, '91999@s.whatsapp.net', 'Aarav', 'Aarav')")
+    conn.execute("INSERT INTO ZWACHATSESSION VALUES (1, '919819142552-1550226736@g.us', '#Muzikgasm', 1)")
+    conn.execute("INSERT INTO ZWACHATSESSION VALUES (2, 'status@broadcast', 'Status', 0)")
+    # Apple epoch 762235465 -> 2025-02-25 UTC
+    conn.execute(
+        "INSERT INTO ZWAMESSAGE VALUES (100, 1, 'STANZA-MUZIK-1', 0, 762235465, 'Dropping the new vinyl tracklist tonight', '', '', 10, 0, NULL)"
+    )
+    conn.execute(
+        "INSERT INTO ZWAMESSAGE VALUES (101, 1, 'STANZA-MUZIK-2', 1, 762235565, 'On my way with speakers', '', '', NULL, 0, NULL)"
+    )
+    conn.execute(
+        "INSERT INTO ZWAMESSAGE VALUES (102, 2, 'STANZA-STATUS-1', 0, 762235600, 'Ignored status', '', '', NULL, 0, NULL)"
+    )
+    conn.commit()
+    conn.close()
+
+    history_db = tmp_path / "history.db"
+    store_js = Path(__file__).resolve().parents[2] / "scripts" / "whatsapp-bridge" / "history_store.js"
+    script = (
+        f"import {{ WhatsAppHistoryStore }} from {json.dumps(store_js.as_uri())};"
+        f"const store = new WhatsAppHistoryStore({json.dumps(str(history_db))});"
+        f"const r1 = store.seedFromWhatsAppDesktop({{ desktopDbPath: {json.dumps(str(desktop_db))} }});"
+        f"const r2 = store.seedFromWhatsAppDesktop({{ desktopDbPath: {json.dumps(str(desktop_db))} }});"
+        "const anchor = store.getOldestAnchor('919819142552-1550226736@g.us');"
+        "const hits = store.searchMessages({ query: 'vinyl', chatId: '919819142552-1550226736@g.us' });"
+        "const missing = store.seedFromWhatsAppDesktop({ desktopDbPath: '/nonexistent/ChatStorage.sqlite', force: true });"
+        "console.log(JSON.stringify({ r1, r2, anchor, hits, missing, stats: store.stats() }));"
+        "store.close();"
+    )
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert payload["r1"]["importedMessages"] == 2
+    assert payload["r1"]["importedChats"] == 1
+    assert payload["r2"]["alreadySeeded"] is True
+    assert payload["r2"]["importedMessages"] == 0
+    assert payload["anchor"]["message_id"] == "STANZA-MUZIK-1"
+    assert payload["anchor"]["sender_id"] == "91999@s.whatsapp.net"
+    assert len(payload["hits"]) == 1
+    assert payload["hits"][0]["sender_name"] == "Aarav"
+    assert payload["missing"]["available"] is False
+    assert payload["stats"]["desktopSeedCompleted"] is True
