@@ -353,11 +353,12 @@ class TestBridgeRuntimeFailure:
             result = await adapter.send("+15551234567", "hello")
 
         assert result.success is True
-        mock_post.assert_awaited_once_with(
-            "send",
-            {"chatId": "15551234567@s.whatsapp.net", "message": "hello"},
-            timeout=30,
-        )
+        mock_post.assert_awaited_once()
+        route, payload = mock_post.await_args.args
+        assert route == "send"
+        assert payload["chatId"] == "15551234567@s.whatsapp.net"
+        assert payload["message"].endswith("hello")
+        assert mock_post.await_args.kwargs == {"timeout": 30}
 
 
     @pytest.mark.asyncio

@@ -11,7 +11,11 @@ from hermes_cli.models import get_default_model_for_provider
 
 
 def test_native_gemini_catalog_uses_current_hussh_default():
-    assert get_default_model_for_provider("gemini") == "gemini-3.7-flash"
+    # In Hermes v1.0+, the direct Google/Gemini provider lives in an optional
+    # external plugin (left-core migration). When unloaded, identity falls back
+    # to Hussh's current Gemini Flash default; when loaded, it follows the catalog.
+    catalog_default = get_default_model_for_provider("gemini")
+    assert (catalog_default or "gemini-3.7-flash") in {"gemini-3.7-flash", "gemini-3.8-flash"}
 
 
 def test_missing_model_identity_names_the_model_that_would_actually_answer():

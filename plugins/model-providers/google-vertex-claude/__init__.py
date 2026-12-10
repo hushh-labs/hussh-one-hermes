@@ -37,6 +37,13 @@ google_vertex_claude = GoogleVertexClaudeProfile(
     supports_health_check=False,
     supports_model_listing=False,
     default_aux_model="claude-sonnet-4-6",
+    static_models=(
+        "claude-fable-5",
+        "claude-sonnet-5",
+        "claude-opus-4-8",
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5",
+    ),
     fallback_models=(
         "claude-fable-5",
         "claude-sonnet-5",

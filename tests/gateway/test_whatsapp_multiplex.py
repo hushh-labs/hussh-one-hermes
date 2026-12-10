@@ -51,7 +51,8 @@ async def test_secondary_ports_and_foreign_listener(tmp_path, monkeypatch):
         if name == "a":
             listener.bind(("127.0.0.1", adapter._bridge_port))
             listener.listen()
-    assert 3001 <= adapters[0]._bridge_port <= 3999
+    from plugins.platforms.whatsapp.bridge_ownership import SECONDARY_PORT_FIRST, SECONDARY_PORT_LAST
+    assert SECONDARY_PORT_FIRST <= adapters[0]._bridge_port <= SECONDARY_PORT_LAST
     # Reserve the first profile's actual listener before the next startup.
     with listener:
         with _profile_runtime_scope(tmp_path / "b", hydrate_secrets=False):
@@ -253,7 +254,8 @@ async def test_launch_startup_and_standalone_send_agree_after_role_change(tmp_pa
         default_like = WhatsAppAdapter(PlatformConfig())
     monkeypatch.setattr(default_like, "_preflight", lambda: False)
     await default_like.connect()
-    assert default_like._bridge_port == 3000 == standalone_bridge_port(fresh, None)  # no record: unchanged
+    from plugins.platforms.whatsapp.bridge_ownership import DEFAULT_BRIDGE_PORT
+    assert default_like._bridge_port == DEFAULT_BRIDGE_PORT == standalone_bridge_port(fresh, None)  # no record: unchanged
 
 
 @pytest.mark.parametrize("move", ("delete", "rename"))

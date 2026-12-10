@@ -140,7 +140,7 @@ class SourceLibraryIndexStore:
         conn = sqlite3.connect(str(self.path), timeout=10)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
-        from hermes_state import apply_wal_with_fallback
+        from sqlite_support import apply_wal_with_fallback
 
         apply_wal_with_fallback(conn, db_label="source-library.db")
         return conn

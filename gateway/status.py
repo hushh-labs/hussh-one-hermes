@@ -1563,6 +1563,13 @@ def _acquire_scoped_lock_at(
     return True, None
 
 
+def release_scoped_lock(scope: str, identity: str) -> None:
+    """Release a scope lock owned by this PID (delegates to gateway.status_scoped_locks)."""
+    from gateway.status_scoped_locks import release_scoped_lock as _release
+
+    _release(scope, identity)
+
+
 # ── --replace takeover marker ─────────────────────────────────────────
 # SIGTERM exits the gateway with code 1 so Restart=on-failure revives it after unexpected
 # kills -- which would also revive a --replace target (flap loop against the replacer). The

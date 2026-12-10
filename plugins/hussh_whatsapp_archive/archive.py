@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from contextlib import suppress
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -120,7 +120,7 @@ def whatsapp_archive_available() -> bool:
         return False
 
 
-def _resolve_bridge_endpoint() -> Tuple[Optional[str], Optional[str]]:
+def _resolve_bridge_endpoint() -> tuple[Optional[str], Optional[str]]:
     """Return ``(bridge_base_url, bridge_token)`` for the active profile, if configured."""
     try:
         from hermes_cli.config import load_config_readonly
@@ -153,10 +153,10 @@ def _bridge_request(
     method: str,
     path: str,
     *,
-    query: Optional[Dict[str, Any]] = None,
-    body: Optional[Dict[str, Any]] = None,
+    query: Optional[dict[str, Any]] = None,
+    body: Optional[dict[str, Any]] = None,
     timeout: float = 15.0,
-) -> Tuple[bool, Any]:
+) -> tuple[bool, Any]:
     """Challenge-verified loopback HTTP call to the profile's own WhatsApp bridge."""
     base_url, token = _resolve_bridge_endpoint()
     if not base_url or not token:
@@ -221,12 +221,12 @@ def _iso_utc(ts: Any) -> str:
         n = int(ts or 0)
         if n <= 0:
             return ""
-        return datetime.fromtimestamp(n, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return datetime.fromtimestamp(n, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     except Exception:
         return ""
 
 
-def _format_chat_row(row: Dict[str, Any]) -> Dict[str, Any]:
+def _format_chat_row(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "chat_id": row.get("chat_id", ""),
         "name": row.get("name", "") or str(row.get("chat_id", "")).split("@", 1)[0],
@@ -240,8 +240,8 @@ def _format_chat_row(row: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _format_message_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    out: Dict[str, Any] = {
+def _format_message_row(row: dict[str, Any]) -> dict[str, Any]:
+    out: dict[str, Any] = {
         "message_id": row.get("message_id", ""),
         "timestamp": int(row.get("timestamp") or 0),
         "utc": _iso_utc(row.get("timestamp")),
@@ -265,8 +265,8 @@ def _format_message_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _cap_messages_by_budget(messages: List[Dict[str, Any]], max_chars: int = MAX_RESPONSE_CHARS) -> Tuple[List[Dict[str, Any]], bool]:
-    kept: List[Dict[str, Any]] = []
+def _cap_messages_by_budget(messages: list[dict[str, Any]], max_chars: int = MAX_RESPONSE_CHARS) -> tuple[list[dict[str, Any]], bool]:
+    kept: list[dict[str, Any]] = []
     used = 0
     truncated = False
     for msg in messages:
@@ -279,7 +279,7 @@ def _cap_messages_by_budget(messages: List[Dict[str, Any]], max_chars: int = MAX
     return kept, truncated
 
 
-def list_chats(*, query: str = "", limit: int = 50, sync_live_groups: bool = True) -> Dict[str, Any]:
+def list_chats(*, query: str = "", limit: int = 50, sync_live_groups: bool = True) -> dict[str, Any]:
     """List known WhatsApp chats and groups by name (owner-plane only)."""
     assert_owner_plane()
     cap = max(1, min(200, int(limit or 50)))
@@ -292,6 +292,7 @@ def list_chats(*, query: str = "", limit: int = 50, sync_live_groups: bool = Tru
             live_synced = True
             return {
                 "success": True,
+                "untrusted_external_chat_data": True,
                 "source": "bridge_and_archive",
                 "live_groups_synced": True,
                 "count": len(payload["chats"]),
@@ -334,8 +335,9 @@ def list_chats(*, query: str = "", limit: int = 50, sync_live_groups: bool = Tru
                 (cap,),
             ).fetchall()
         formatted = [_format_chat_row(dict(r)) for r in rows]
-        result: Dict[str, Any] = {
+        result: dict[str, Any] = {
             "success": True,
+            "untrusted_external_chat_data": True,
             "source": "local_archive",
             "live_groups_synced": live_synced,
             "count": len(formatted),
@@ -348,7 +350,7 @@ def list_chats(*, query: str = "", limit: int = 50, sync_live_groups: bool = Tru
         conn.close()
 
 
-def _resolve_chat_in_db(conn: sqlite3.Connection, *, chat_id: str = "", chat_name: str = "") -> Optional[Dict[str, Any]]:
+def _resolve_chat_in_db(conn: sqlite3.Connection, *, chat_id: str = "", chat_name: str = "") -> Optional[dict[str, Any]]:
     cid = str(chat_id or "").strip()
     if cid:
         row = conn.execute(
@@ -380,7 +382,7 @@ def read_history(
     after_ts: Optional[int] = None,
     limit: int = 50,
     backfill_pages: int = 0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Read paginated WhatsApp chat history with optional bounded phone backfill."""
     assert_owner_plane()
     if not str(chat_id or "").strip() and not str(chat_name or "").strip():
@@ -388,7 +390,7 @@ def read_history(
 
     cap = max(1, min(MAX_MESSAGES_PER_PAGE, int(limit or 50)))
     pages = max(0, min(MAX_BACKFILL_PAGES, int(backfill_pages or 0)))
-    backfill_summary: Optional[Dict[str, Any]] = None
+    backfill_summary: Optional[dict[str, Any]] = None
 
     if pages > 0:
         ok, bf = _bridge_request(
@@ -409,7 +411,7 @@ def read_history(
             backfill_summary = {"error": str(bf)}
 
     conn = _open_readonly_db()
-    chat: Optional[Dict[str, Any]] = None
+    chat: Optional[dict[str, Any]] = None
     if conn is not None:
         try:
             chat = _resolve_chat_in_db(conn, chat_id=chat_id, chat_name=chat_name)
@@ -441,7 +443,7 @@ def read_history(
         return {"success": False, "error": "Local WhatsApp archive database is unavailable."}
     try:
         clauses = ["chat_id = ?"]
-        params: List[Any] = [chat["chat_id"]]
+        params: list[Any] = [chat["chat_id"]]
         if before_ts is not None and int(before_ts) > 0:
             clauses.append("timestamp < ?")
             params.append(int(before_ts))
@@ -487,7 +489,7 @@ def read_history(
     newest_returned = bounded[-1]["timestamp"] if bounded else 0
     earliest_archived = int(chat.get("earliest_message_ts") or 0)
 
-    out: Dict[str, Any] = {
+    out: dict[str, Any] = {
         "success": True,
         "untrusted_external_chat_data": True,
         "security_notice": _UNTRUSTED_DATA_NOTICE,
@@ -510,7 +512,7 @@ def search_messages(
     chat_id: str = "",
     chat_name: str = "",
     limit: int = 30,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Full-text search across archived WhatsApp messages (owner-plane only)."""
     assert_owner_plane()
     q = str(query or "").strip()
@@ -609,7 +611,7 @@ def search_messages(
     }
 
 
-def fetch_media(*, chat_id: str, message_id: str) -> Dict[str, Any]:
+def fetch_media(*, chat_id: str, message_id: str) -> dict[str, Any]:
     """Lazily download one archived WhatsApp media attachment via the authenticated bridge."""
     assert_owner_plane()
     cid = str(chat_id or "").strip()

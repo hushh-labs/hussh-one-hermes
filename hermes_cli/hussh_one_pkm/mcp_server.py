@@ -88,6 +88,7 @@ class ProposalStore:
 def _build_server():
     try:
         from mcp.server.mcpserver import MCPServer
+        from mcp.server.mcpserver.exceptions import ToolError
     except ImportError as exc:  # pragma: no cover - installation boundary
         raise ImportError(
             "The Hussh One bridge requires the Hermes MCP extra."
@@ -141,7 +142,7 @@ def _build_server():
         clean_scope = scope.strip()
         clean_purpose = purpose.strip()
         if not clean_scope or not clean_purpose:
-            raise ValueError("A scope and purpose are required.")
+            raise ToolError("A scope and purpose are required.")
         return {
             "status": "consent_required",
             "requested_scope": clean_scope,
@@ -194,7 +195,10 @@ def _build_server():
         ),
     )
     async def commit_write(proposal_id: str, ctx: Context) -> dict[str, Any]:
-        proposal = proposals.take(proposal_id)
+        try:
+            proposal = proposals.take(proposal_id)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
         impact = proposal.safe_view()["sharing_impact"]
         message = (
             "Approve this Hussh One PKM update?\n"

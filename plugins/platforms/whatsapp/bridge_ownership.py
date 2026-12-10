@@ -6,6 +6,7 @@ from pathlib import Path
 
 # 8473 stays the default profile's conflict-free Hussh One port (off 3000, which
 # collides with Next.js/Vite/CRA dev servers); secondaries allocate above it.
+DEFAULT_BRIDGE_PORT = 8473
 SECONDARY_PORT_FIRST = 8474
 SECONDARY_PORT_LAST = 9472
 
@@ -84,7 +85,7 @@ def standalone_bridge_port(home: Path, explicit) -> int:
     else:
         record = home / "platforms/whatsapp/bridge_port"
         if not record.exists():
-            return 8473
+            return DEFAULT_BRIDGE_PORT
         port = _read_port_record(record)
     if not 1 <= port <= 65535:
         raise ValueError(f"Invalid bridge port {port}")

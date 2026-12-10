@@ -3264,12 +3264,21 @@ def set_config_value(key: str, value: str, force: bool = False):
     # must not survive it (#113719, #40862 for ``model``; #141832 for ``auxiliary.<task>``, where
     # base_url even overrides the provider). Before _set_nested, so the outgoing provider is
     # still readable.
+    _previous_model_provider = ""
+    if key.strip().lower() == "model.provider" and isinstance(user_config.get("model"), dict):
+        _previous_model_provider = str(user_config["model"].get("provider") or "").strip().lower()
     from hermes_cli.config_route_guard import stale_route_notice
     _route_notice = stale_route_notice(user_config, key, value)
     try:
         _set_nested(user_config, key, value)
     except ValueError as e:
         _exit_invalid(f"✗ {e}")
+    if key.strip().lower() == "model.provider" and isinstance(user_config.get("model"), dict):
+        _new_model_provider = str(user_config["model"].get("provider") or "").strip().lower()
+        if _previous_model_provider and _new_model_provider != _previous_model_provider:
+            clear_model_endpoint_credentials(user_config["model"], clear_base_url=True)
+            if not _route_notice:
+                _route_notice = "  (cleared the previous provider's model endpoint and transport settings)"
     from tools.mcp.models import drop_legacy_disabled_for_key
     for _note in _dropped_shadow_notes(user_config, key, legacy_key, drop_legacy_disabled_for_key):
         print(_note)

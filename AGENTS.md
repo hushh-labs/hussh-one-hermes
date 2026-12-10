@@ -167,8 +167,9 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 | `acp_adapter/` | `website/docs/developer-guide/acp-internals.md` | ACP server for editors |
 | `providers/` | `providers/README.md` | `ProviderProfile` registry and ABC |
 
-PR workflow: `CONTRIBUTING.md` (maintainers: the `hermes-agent-dev` skill, not shipped here).
+PR workflow: `CONTRIBUTING.md`.
 
 ## Hussh One
 
-`origin/main` (`hushh-labs/hussh-one-hermes`) is trunk; `upstream/main` is read-only. See `HUSSH_ONE.md`, `docs/hussh-one-upstream-maintenance.md`.
+`origin/main` (`hushh-labs/hussh-one-hermes`) is trunk; `upstream/main` is read-only (`HUSSH_ONE.md`).
+Hussh Consent Connector Contract: Consent is not a reason to suppress approved information; repair `CONNECTOR_KEY_REQUIRED`.

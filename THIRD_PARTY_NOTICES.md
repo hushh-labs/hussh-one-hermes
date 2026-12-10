@@ -10,7 +10,8 @@ paths they cover; this file does not alter any of those terms.
 | Hermes Achievements plugin | MIT | [`plugins/hermes-achievements/LICENSE`](plugins/hermes-achievements/LICENSE) |
 | Security Guidance plugin | Apache-2.0 | [`plugins/security-guidance/LICENSE`](plugins/security-guidance/LICENSE), [`plugins/security-guidance/NOTICE`](plugins/security-guidance/NOTICE) |
 | Creative Humanizer skill | MIT | [`skills/creative/humanizer/LICENSE`](skills/creative/humanizer/LICENSE) |
-| PowerPoint skill materials | Anthropic commercial terms | [`skills/productivity/powerpoint/LICENSE.txt`](skills/productivity/powerpoint/LICENSE.txt) |
+| Microsoft Office skill | MIT | [`skills/productivity/microsoft-office/LICENSE`](skills/productivity/microsoft-office/LICENSE) |
+| PDF skill | MIT | [`skills/productivity/pdf/LICENSE`](skills/productivity/pdf/LICENSE) |
 
 Dependency-specific license information remains in the relevant package manager
 metadata and installed dependency distributions. The repository license audit

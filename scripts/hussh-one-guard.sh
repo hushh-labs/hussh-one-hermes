@@ -60,6 +60,9 @@ if rg -n "$legacy_provider_pattern" \
 fi
 
 if [[ -x "scripts/run_tests.sh" ]]; then
+  if [[ "$PYTHON" == .venv/* ]] && "$PYTHON" -c 'import pytest' >/dev/null 2>&1; then
+    export HERMES_PYTHON="$REPO_ROOT/$PYTHON"
+  fi
   scripts/run_tests.sh \
     tests/agent/test_anthropic_adapter.py \
     tests/agent/test_vertex_claude_integration.py \

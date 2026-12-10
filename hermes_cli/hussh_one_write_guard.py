@@ -232,7 +232,7 @@ def _shell(text: str) -> Verdict:
 
 def _yaml(text: str) -> Verdict:
     try:
-        import yaml  # noqa: PLC0415
+        import hermes_yaml as yaml
     except Exception:
         return _skipped("pyyaml not installed")
     try:
@@ -274,7 +274,7 @@ def validate(path: Path | str, content: str) -> Verdict:
         if validator is _json:
             return _json(content, path)
         return validator(content)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         # A crashing validator must not block a write. Failing closed here
         # would let a broken checker halt all editing, which is a worse outage
         # than the one being prevented.

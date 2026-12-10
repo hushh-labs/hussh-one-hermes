@@ -23,7 +23,7 @@ class TestVertexClaudeRequestClient:
 
         with (
             patch("agent.anthropic_adapter.build_anthropic_provider_client", return_value=expected_client) as factory,
-            patch("run_agent.get_provider_request_timeout", return_value=42),
+            patch("agent.client_lifecycle.get_provider_request_timeout", return_value=42),
         ):
             client = agent._create_request_anthropic_client(reason="test")
 
@@ -34,6 +34,7 @@ class TestVertexClaudeRequestClient:
             "https://aiplatform.googleapis.com",
             timeout=42,
             drop_context_1m_beta=False,
+            requested_provider=None,
         )
 
 
@@ -143,7 +144,7 @@ class TestAuxiliaryClientVertexClaudeResolution:
         with patch("agent.anthropic_adapter.build_anthropic_vertex_client",
                    return_value=mock_anthropic_vertex) as mock_builder:
             main_rt = {"project_id": "custom-proj", "region": "europe-west1"}
-            client, model = resolve_provider_client(
+            client, _model = resolve_provider_client(
                 "google-vertex-claude", "", main_runtime=main_rt
             )
 
@@ -213,7 +214,7 @@ class TestAuxiliaryClientVertexClaudeResolution:
 
     def test_auto_uses_profile_aux_model_for_vertex_main_runtime(self):
         """Auto side tasks should not inherit an unavailable primary Opus SKU."""
-        from agent.auxiliary_client import _resolve_auto
+        from agent.auxiliary_client import _resolve_auto_route
 
         mock_anthropic_vertex = MagicMock()
         mock_anthropic_vertex.project_id = "custom-proj"
@@ -223,7 +224,7 @@ class TestAuxiliaryClientVertexClaudeResolution:
             "agent.anthropic_adapter.build_anthropic_vertex_client",
             return_value=mock_anthropic_vertex,
         ):
-            client, model = _resolve_auto(
+            client, model, _provider = _resolve_auto_route(
                 main_runtime={
                     "provider": "google-vertex-claude",
                     "model": "claude-opus-4-8",
@@ -258,7 +259,7 @@ class TestAuxiliaryClientVertexClaudeResolution:
 
         with patch("agent.anthropic_adapter.build_anthropic_vertex_client",
                    return_value=mock_anthropic_vertex):
-            client, model = resolve_provider_client("google-vertex-claude", "", async_mode=True)
+            client, _model = resolve_provider_client("google-vertex-claude", "", async_mode=True)
 
         assert client is not None
         assert isinstance(client, AsyncAnthropicAuxiliaryClient)
@@ -270,9 +271,7 @@ class TestPrimaryRuntimeVertexClaude:
 
         mock_vertex = MagicMock()
         with (
-            patch("run_agent.get_tool_definitions", return_value=[]),
-            patch("run_agent.check_toolset_requirements", return_value={}),
-            patch("run_agent.OpenAI"),
+            patch("tools.schemas.get_tool_definitions", return_value=[]),
             patch(
                 "agent.anthropic_adapter.build_anthropic_vertex_client",
                 return_value=mock_vertex,
@@ -300,8 +299,7 @@ class TestPrimaryRuntimeVertexClaude:
 
         mock_vertex = MagicMock()
         with (
-            patch("run_agent.get_tool_definitions", return_value=[]),
-            patch("run_agent.check_toolset_requirements", return_value={}),
+            patch("tools.schemas.get_tool_definitions", return_value=[]),
             patch("agent.anthropic_adapter.build_anthropic_client") as mock_native,
             patch(
                 "agent.anthropic_adapter.build_anthropic_vertex_client",

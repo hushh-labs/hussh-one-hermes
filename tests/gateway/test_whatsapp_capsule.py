@@ -136,14 +136,14 @@ def test_capsule_memorystore_does_not_read_global(tmp_path, monkeypatch):
 # --- D. outbound send lock ---------------------------------------------------
 
 def test_outbound_send_lock_blocks_lateral_send(monkeypatch):
-    import tools.send_message_tool as sm
+    import gateway.outbound.send as sm
 
     token = sm.set_outbound_send_lock(CAPSULE_JID)
     try:
         # Sending to a DIFFERENT chat must be refused without hitting network.
         res = sm._handle_send({
             "action": "send",
-            "target": f"whatsapp:919999999999@s.whatsapp.net",
+            "target": "whatsapp:919999999999@s.whatsapp.net",
             "message": "leak attempt",
         })
         assert "Blocked" in str(res) or "blocked" in str(res).lower()
@@ -152,7 +152,7 @@ def test_outbound_send_lock_blocks_lateral_send(monkeypatch):
 
 
 def test_outbound_send_lock_cleared_after_reset(monkeypatch):
-    import tools.send_message_tool as sm
+    import gateway.outbound.send as sm
 
     token = sm.set_outbound_send_lock(CAPSULE_JID)
     sm.reset_outbound_send_lock(token)

@@ -804,7 +804,7 @@ def test_file_steward_is_a_leaf_with_only_source_tools(monkeypatch) -> None:
         captured.update(kwargs)
         return "delegated"
 
-    monkeypatch.setattr("tools.delegate_tool.delegate_task", fake_delegate_task)
+    monkeypatch.setattr("agent.subagents.spawn.delegate_task", fake_delegate_task)
     assert (
         run_file_steward(request="Find reviewed facts", parent_agent=object())
         == "delegated"
@@ -833,9 +833,9 @@ def test_source_library_child_harness_has_exact_tools_even_with_parent_mcp(
 
     import run_agent
     from model_tools import _clear_tool_defs_cache, get_tool_definitions
-    from tools import delegate_tool
+    from agent.subagents import config as subagent_config, spawn as delegate_tool
     from tools.registry import invalidate_check_fn_cache, registry
-    import tools.hussh_one_source_library_tool  # noqa: F401 - registers leaf tools
+    import tools.hussh_one_source_library_tool
 
     expected = {
         "hussh_one_source_scan",
@@ -875,6 +875,7 @@ def test_source_library_child_harness_has_exact_tools_even_with_parent_mcp(
                 schema["function"]["name"] for schema in schemas
             }
             self.session_id = "source-library-child"
+            self._session_db = None
 
     parent = SimpleNamespace(
         base_url="https://example.invalid/v1",
@@ -899,7 +900,7 @@ def test_source_library_child_harness_has_exact_tools_even_with_parent_mcp(
         provider_data_collection="",
     )
     monkeypatch.setattr(run_agent, "AIAgent", HarnessChild)
-    monkeypatch.setattr(delegate_tool, "_load_config", lambda: {})
+    monkeypatch.setattr(subagent_config, "_load_config", dict)
 
     child = delegate_tool._build_child_agent(
         task_index=0,

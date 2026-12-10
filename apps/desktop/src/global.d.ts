@@ -521,7 +521,7 @@ declare global {
       openExternal: (url: string) => Promise<void>
       // The native process owns the masked vault prompt. The renderer never
       // receives the passphrase or serializes it through the generic API bridge.
-      enrollHusshOneVault: (profile?: null | string) => Promise<{
+      enrollHusshOneVault?: (profile?: null | string) => Promise<{
         enrolled: boolean
         unlocked: boolean
         contract_compatible: boolean

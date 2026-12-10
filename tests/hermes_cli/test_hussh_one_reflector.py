@@ -185,7 +185,7 @@ class TestBothTasksAreRegistered:
         assert JUDGE_TASK in DEFAULT_CONFIG["auxiliary"]
 
     def test_both_appear_in_the_model_picker(self):
-        from hermes_cli.main import _AUX_TASKS
+        from hermes_cli.main_provider_setup import _AUX_TASKS
         from hermes_cli.hussh_one_pkm.judge import JUDGE_TASK
 
         names = {task for task, _label, _help in _AUX_TASKS}

@@ -136,7 +136,7 @@ python_bin() {
   if [[ -x "$REPO_ROOT/.venv/bin/python" ]]; then
     printf '%s\n' "$REPO_ROOT/.venv/bin/python"
   else
-    command -v python3.11 2>/dev/null || command -v python3 2>/dev/null || command -v python 2>/dev/null || true
+    command -v python3.14 2>/dev/null || command -v python3 2>/dev/null || command -v python 2>/dev/null || true
   fi
 }
 
@@ -156,24 +156,32 @@ ensure_venv() {
     return 0
   fi
 
+  local need_venv=0
   if [[ ! -x "$REPO_ROOT/.venv/bin/python" ]]; then
+    need_venv=1
+  elif ! "$REPO_ROOT/.venv/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 14) else 1)' >/dev/null 2>&1; then
+    log "Existing .venv uses Python < 3.14; rebuilding .venv on Python 3.14 for Hermes v1.0+."
+    need_venv=1
+  fi
+
+  if [[ "$need_venv" == "1" ]]; then
     if command -v uv >/dev/null 2>&1; then
-      run_cmd uv venv --python 3.11 .venv
-    elif command -v python3.11 >/dev/null 2>&1; then
-      run_cmd python3.11 -m venv .venv
+      run_cmd uv venv --clear --python 3.14 .venv
+    elif command -v python3.14 >/dev/null 2>&1; then
+      run_cmd python3.14 -m venv --clear .venv
     elif command -v python3 >/dev/null 2>&1; then
-      run_cmd python3 -m venv .venv
+      run_cmd python3 -m venv --clear .venv
     else
-      echo "error: Python 3 is required to create .venv" >&2
+      echo "error: Python 3.14 is required to create .venv" >&2
       exit 1
     fi
   fi
 
   if command -v uv >/dev/null 2>&1; then
-    run_cmd uv pip install -e ".[all,dev]"
+    run_cmd uv pip install --python "$REPO_ROOT/.venv/bin/python" -e ".[all]" --group dev
   else
     run_cmd "$REPO_ROOT/.venv/bin/python" -m pip install --upgrade pip
-    run_cmd "$REPO_ROOT/.venv/bin/python" -m pip install -e ".[all,dev]"
+    run_cmd "$REPO_ROOT/.venv/bin/python" -m pip install -e ".[all]"
   fi
 }
 

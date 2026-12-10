@@ -52,7 +52,7 @@ def test_bridge_js_default_port_matches_adapter_default():
 def test_top_level_whatsapp_bridge_port_bridges_into_extra(tmp_path, monkeypatch):
     """A top-level ``whatsapp: bridge_port:`` must be bridged into the
     WhatsApp PlatformConfig.extra by the gateway config loader."""
-    import yaml
+    import hermes_yaml as yaml
 
     import gateway.config as gwconfig
 

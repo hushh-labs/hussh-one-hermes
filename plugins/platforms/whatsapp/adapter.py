@@ -619,7 +619,7 @@ _BRIDGE_PASSTHROUGH_ENV = (
 # _bridge_env() resolves itself (mode mirrors the --mode argv). Adoption must verify all of it,
 # or a policy/allowlist edit lands only after the bridge is killed by hand (#126824).
 _BRIDGE_CONSUMED_ENV = _BRIDGE_PASSTHROUGH_ENV + (
-    "WHATSAPP_MODE", "WHATSAPP_SEND_READ_RECEIPTS", "WHATSAPP_WEB_VERSION",
+    "WHATSAPP_MODE", "WHATSAPP_REPLY_PREFIX", "WHATSAPP_SEND_READ_RECEIPTS", "WHATSAPP_WEB_VERSION",
     "HERMES_IMAGE_CACHE_DIR", "HERMES_AUDIO_CACHE_DIR", "HERMES_DOCUMENT_CACHE_DIR",
 )
 _BRIDGE_FINGERPRINT_FILE = "bridge.env-fingerprint"
@@ -846,9 +846,13 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         # profile (dropped on a scoped miss), never inherited from the launch env.
         from terminal_backends.local import hermes_subprocess_env
         bridge_env = with_hermes_node_path(hermes_subprocess_env())
-        # Python is the sole WhatsApp header composer: force empty bridge prefix so
-        # self-chat replies never acquire a duplicate brand header in Node.
-        bridge_env["WHATSAPP_REPLY_PREFIX"] = ""
+        reply_prefix = _wenv("WHATSAPP_REPLY_PREFIX")
+        if reply_prefix:
+            bridge_env["WHATSAPP_REPLY_PREFIX"] = reply_prefix
+        elif self._reply_prefix is not None:
+            bridge_env["WHATSAPP_REPLY_PREFIX"] = self._reply_prefix
+        else:
+            bridge_env.pop("WHATSAPP_REPLY_PREFIX", None)
         bridge_env["WHATSAPP_SEND_READ_RECEIPTS"] = "true" if self._send_read_receipts else "false"
         bridge_env["HERMES_WHATSAPP_BRIDGE_TOKEN"] = self._bridge_token
         for _key, _v in [("WHATSAPP_MODE", _wenv("WHATSAPP_MODE", "self-chat"))] + [(k, _wenv(k)) for k in _BRIDGE_PASSTHROUGH_ENV]:

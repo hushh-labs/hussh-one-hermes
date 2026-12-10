@@ -688,7 +688,7 @@ async def test_machine_presence_retries_after_login_then_uses_keepalive(monkeypa
 
 @pytest.fixture
 def relay_service_profile(tmp_path, monkeypatch):
-    import yaml
+    import hermes_yaml as yaml
 
     class MemoryKeychain:
         def __init__(self):
@@ -728,7 +728,7 @@ def relay_service_profile(tmp_path, monkeypatch):
 async def test_profile_relay_does_not_open_identity_without_local_opt_in(
     relay_service_profile, monkeypatch, reason,
 ):
-    import yaml
+    import hermes_yaml as yaml
     from gateway.puppy_direct_service import run_profile_direct_relay
     from hermes_cli.hussh_one_pkm.client import HusshIdentityClient
 

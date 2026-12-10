@@ -56,7 +56,7 @@ _MEMINFO = (
 def _fake_probe(outputs: dict[str, str]):
     """Stand in for ``_run``, keyed by the sysctl OID / command name."""
 
-    def _run(cmd, timeout=host_metrics._PROBE_TIMEOUT_S):  # noqa: ARG001
+    def _run(cmd, timeout=host_metrics._PROBE_TIMEOUT_S):
         if cmd[0] == "sysctl":
             return outputs.get(cmd[-1], "")
         return outputs.get(cmd[0], "")
@@ -289,14 +289,12 @@ class TestMemoryStatusContract:
 
 class TestSystemStatsHardware:
     def test_endpoint_adds_brand_and_processor(self, monkeypatch) -> None:
-        import asyncio
-
-        from hermes_cli import web_server
+        from hermes_cli.web_routers import status as status_router
 
         monkeypatch.setattr(sys, "platform", "darwin")
         monkeypatch.setattr(host_metrics, "_run", _fake_probe(_SYSCTL))
 
-        info = asyncio.run(web_server.get_system_stats())
+        info = status_router.get_system_stats()
         assert info["brand"] == "Mac16,5"
         assert info["processor"] == "Apple M4 Max"
         # Every pre-existing key the dashboard's SystemStats type reads is
@@ -307,13 +305,11 @@ class TestSystemStatsHardware:
             assert key in info
 
     def test_endpoint_omits_hardware_when_unavailable(self, monkeypatch) -> None:
-        import asyncio
-
-        from hermes_cli import web_server
+        from hermes_cli.web_routers import status as status_router
 
         monkeypatch.setattr(
             host_metrics, "host_hardware", lambda: (_ for _ in ()).throw(OSError("nope"))
         )
-        info = asyncio.run(web_server.get_system_stats())
+        info = status_router.get_system_stats()
         assert "brand" not in info
         assert info["arch"]

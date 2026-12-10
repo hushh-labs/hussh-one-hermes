@@ -154,8 +154,8 @@ def test_daily_updater_preserves_the_single_hussh_one_trunk_contract():
     assert "--install-daily" in text
     assert "launchd" in text and "systemd" in text and "crontab" in text
     assert "refresh_runtime_dependencies" in text
-    assert 'pip install -e ".[all,dev]"' in text
-    assert "npm@11.17.0" in text
+    assert 'pip install --python "$python" -e ".[all]" --group dev' in text
+    assert "pnpm@" in text
     assert 'scripts/hussh-one-doctor.sh --manager "$MANAGER"' in text
     assert "--require-services" not in text
 
@@ -173,13 +173,13 @@ def test_each_main_push_runs_the_fresh_hussh_one_sync_verification():
     assert "git remote set-url --push upstream DISABLED" in workflow
     assert 'scripts/hussh-one-upstream-update.sh --check' in workflow
     assert "scripts/hussh-one-guard.sh" in workflow
-    assert "npm@11.17.0" in workflow
+    assert "pnpm@12.15.0" in workflow
     # The guard runs `rg` and delegates tests to scripts/run_tests.sh, which
     # intentionally requires a project virtualenv with pytest. CI must create
     # those prerequisites instead of relying on runner-global tools.
     assert "apt-get install --yes ripgrep" in workflow
     assert "python -m venv .venv" in workflow
-    assert '.venv/bin/python -m pip install -e ".[all,dev]"' in workflow
+    assert '.venv/bin/python -m pip install -e ".[all]" --group dev' in workflow
 
 
 def test_hussh_doctor_accepts_native_lmstudio_provider_choice():

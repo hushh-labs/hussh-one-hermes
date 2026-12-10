@@ -107,7 +107,7 @@ class TestModelRouteIdentity:
 
         cfg.set_config_value("model.provider", "gemini")
 
-        import yaml
+        import hermes_yaml as yaml
 
         model = (yaml.safe_load((tmp_path / "config.yaml").read_text()) or {})["model"]
         assert model["provider"] == "gemini"

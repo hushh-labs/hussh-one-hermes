@@ -804,17 +804,12 @@ def resolve_alias(raw_input: str, current_provider: str, user_providers: Optiona
         declared = _external_process_match(process_catalog, process_aliases, family, provider=current_provider)
         return (current_provider, declared, key) if declared else None
 
-    # models.dev catalog merged with static _PROVIDER_MODELS + profile fallback entries it may be missing.
+    # models.dev catalog merged with static _PROVIDER_MODELS entries it may be missing.
     catalog = list_provider_models(current_provider)
     try:
-        from hermes_cli.models import _PROVIDER_MODELS, provider_model_ids, static_catalog
-        static = list(static_catalog(current_provider))
-        for extra in (_PROVIDER_MODELS.get(current_provider, []), provider_model_ids(current_provider)):
-            if extra:
-                static.extend(m for m in extra if m not in static)
-        if static:
-            seen = {m.lower() for m in catalog}
-            catalog.extend(m for m in static if m.lower() not in seen)
+        from hermes_cli.models import static_catalog
+        seen = {m.lower() for m in catalog}
+        catalog.extend(m for m in static_catalog(current_provider) if m.lower() not in seen)
     except Exception:
         pass
 

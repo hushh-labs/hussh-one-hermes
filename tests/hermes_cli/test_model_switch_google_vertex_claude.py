@@ -169,6 +169,7 @@ def test_agent_switch_model_builds_anthropic_vertex(monkeypatch):
     agent._effective_lmstudio_context_length = lambda *a, **k: 0
     agent._create_openai_client = lambda *a, **k: MagicMock()
     agent._read_reasoning_echo_from_config = lambda *a, **k: False
+    agent._reconcile_credits_after_switch = lambda: None
 
     apply_switch(
         agent,

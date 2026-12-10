@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import pytest
 
-from tools.approval import _normalize_approval_mode as normalize
+from approval.context import _normalize_approval_mode as normalize
 
 
 class TestTheYamlRoundTrip:

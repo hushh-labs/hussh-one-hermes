@@ -175,7 +175,7 @@ class TestContractChecks:
         assert _fails(J.grade(run, now=datetime(2026, 9, 2))) == {}
         assert "artifact_exists" in _fails(J.grade(run, now=datetime(2026, 10, 2)))
 
-    @pytest.mark.windows_only
+    @pytest.mark.platforms("windows")
     def test_windows_desktop_uses_the_registered_redirect(self, monkeypatch):
         monkeypatch.setenv("USERPROFILE", r"C:\Users\Owner")
 

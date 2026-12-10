@@ -113,9 +113,14 @@ refresh_runtime_dependencies() {
   if [[ -z "$uv" && -x "$HOME/.local/bin/uv" ]]; then uv="$HOME/.local/bin/uv"; fi
   if [[ -z "$uv" && -x "$HERMES_HOME/bin/uv" ]]; then uv="$HERMES_HOME/bin/uv"; fi
   if [[ -n "$uv" ]]; then
-    "$uv" pip install --python "$python" -e ".[all,dev]" || return
+    if ! "$python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 14) else 1)' >/dev/null 2>&1; then
+      log "Upgrading repository .venv from Python < 3.14 to Python 3.14 for Hermes v1.0+..."
+      "$uv" venv --clear --python 3.14 "$REPO_ROOT/.venv" || return
+      python="$REPO_ROOT/.venv/bin/python"
+    fi
+    "$uv" pip install --python "$python" -e ".[all]" --group dev || return
   else
-    "$python" -m pip install -e ".[all,dev]" || return
+    "$python" -m pip install -e ".[all]" || return
   fi
   if [[ -f "$REPO_ROOT/pnpm-lock.yaml" ]]; then
     "${pnpm_cmd[@]}" install --frozen-lockfile || return

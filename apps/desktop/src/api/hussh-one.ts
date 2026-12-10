@@ -62,6 +62,9 @@ export function enrollHusshOneVault(profile?: null | string): Promise<{
   // Native vault enrollment is a dedicated preload bridge call (not a REST
   // request), so it bypasses hermesApi/connectionScoped and resolves the
   // profile itself.
+  if (!window.hermesDesktop?.enrollHusshOneVault) {
+    return Promise.reject(new Error('Hussh One vault enrollment requires the native desktop app.'))
+  }
   return window.hermesDesktop.enrollHusshOneVault(profile ?? getApiRequestProfile())
 }
 

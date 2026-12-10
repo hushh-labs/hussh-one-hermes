@@ -27,13 +27,12 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
-          python-version: "3.11"
+          python-version: "3.14"
 
       - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22.22.0"
-          cache: npm
+          node-version: "26"
 
       - name: Re-establish the Hussh One remote contract
         run: |
@@ -54,12 +53,12 @@ jobs:
           sudo apt-get install --yes ripgrep
           python -m venv .venv
           .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install -e ".[all,dev]"
+          .venv/bin/python -m pip install -e ".[all]" --group dev
           corepack enable
-          corepack npm@11.17.0 ci
-          corepack npm@11.17.0 run build --workspace @hermes/ink
-          corepack npm@11.17.0 --prefix ui-tui run build
-          corepack npm@11.17.0 --prefix web run build
+          corepack pnpm@12.15.0 install --frozen-lockfile
+          corepack pnpm@12.15.0 --filter @hermes/ink run build
+          corepack pnpm@12.15.0 --filter hermes-tui run build
+          corepack pnpm@12.15.0 --filter web run build
 
       - name: Verify the Hussh overlay end to end
         env:

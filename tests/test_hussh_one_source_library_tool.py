@@ -3,7 +3,7 @@
 
 from types import SimpleNamespace
 
-from toolsets import TOOLSETS
+from tools.toolsets import TOOLSETS
 from tools.registry import registry
 
 import tools.hussh_one_source_library_tool as source_tools
@@ -26,12 +26,12 @@ def test_source_library_tools_are_isolated_in_local_toolset() -> None:
     } == expected
     assert registry.get_toolset_for_tool("ask_file_steward") == "hussh_one"
     assert registry.get_toolset_for_tool("ask_source_library_steward") == "hussh_one"
-    for name in {
+    for name in (
         "hussh_one_source_bind",
         "hussh_one_source_commit_knowledge",
         "hussh_one_source_commit_file_operation",
         "hussh_one_source_share_admin",
-    }:
+    ):
         assert registry.get_toolset_for_tool(name) == "hussh_one"
     assert "terminal" not in expected
     assert "read_file" not in expected

@@ -38,6 +38,11 @@ license = "MIT"
 required_files = ["LICENSE"]
 
 [[nested_component]]
-path = "skills/productivity/powerpoint"
-license = "LicenseRef-Anthropic-Commercial-Terms"
+path = "skills/productivity/microsoft-office"
+license = "MIT"
+required_files = ["LICENSE"]
+
+[[nested_component]]
+path = "skills/productivity/pdf"
+license = "MIT"
 required_files = ["LICENSE"]
