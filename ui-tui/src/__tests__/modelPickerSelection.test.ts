@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { resolvePickerSelection } from '../components/modelPicker.js'
-import type { ModelOptionProvider } from '../gatewayTypes.js'
+import type { ModelOptionProvider } from '@hermes/shared/gateway-events'
 
 const prov = (over: Partial<ModelOptionProvider> & { name: string; slug: string }): ModelOptionProvider => ({
   models: [],
