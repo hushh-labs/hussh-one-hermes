@@ -177,10 +177,44 @@ ensure_venv() {
   fi
 }
 
+resolve_pnpm_cmd() {
+  local pinned=""
+  if [[ -f "$REPO_ROOT/pm/lock.json" ]]; then
+    pinned="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('pnpm') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
+  fi
+  if command -v pnpm >/dev/null 2>&1; then
+    if [[ -z "$pinned" || "$(pnpm --version 2>/dev/null || true)" == "$pinned" ]]; then
+      printf '%s\n' "pnpm"
+      return 0
+    fi
+  fi
+  if command -v corepack >/dev/null 2>&1 && [[ -n "$pinned" ]]; then
+    printf '%s\n' "corepack pnpm@${pinned}"
+    return 0
+  fi
+  if command -v pnpm >/dev/null 2>&1; then
+    printf '%s\n' "pnpm"
+    return 0
+  fi
+  return 1
+}
+
 build_node_project() {
   local dir="$1"
   local script="$2"
   if [[ ! -f "$dir/package.json" ]]; then
+    return 0
+  fi
+  if [[ -f "$REPO_ROOT/pnpm-lock.yaml" ]]; then
+    local pnpm_spec
+    local -a pnpm_cmd=()
+    pnpm_spec="$(resolve_pnpm_cmd || true)"
+    if [[ -z "$pnpm_spec" ]]; then
+      warn "pnpm is not installed; skipping $dir build"
+      return 0
+    fi
+    read -r -a pnpm_cmd <<<"$pnpm_spec"
+    run_cmd "${pnpm_cmd[@]}" --dir "$dir" run "$script"
     return 0
   fi
   local -a npm=()
@@ -198,6 +232,21 @@ build_node_project() {
 build_assets() {
   if [[ "$SKIP_BUILD" == "1" ]]; then
     log "Frontend build skipped."
+    return 0
+  fi
+  if [[ -f "$REPO_ROOT/pnpm-lock.yaml" ]]; then
+    local pnpm_spec
+    local -a pnpm_cmd=()
+    pnpm_spec="$(resolve_pnpm_cmd || true)"
+    if [[ -z "$pnpm_spec" ]]; then
+      warn "pnpm is not installed; skipping frontend dependency install and builds"
+      return 0
+    fi
+    read -r -a pnpm_cmd <<<"$pnpm_spec"
+    run_cmd "${pnpm_cmd[@]}" install --frozen-lockfile
+    run_cmd "${pnpm_cmd[@]}" --filter @hermes/ink run build
+    run_cmd "${pnpm_cmd[@]}" --filter hermes-tui run build
+    run_cmd "${pnpm_cmd[@]}" --filter web run build
     return 0
   fi
   local -a npm=()
@@ -233,6 +282,8 @@ configure_web_search() {
     warn "Could not enable the bundled DuckDuckGo search plugin; configure web search with 'hermes tools'."
     return 0
   fi
+  # Enable the bundled owner-only WhatsApp archive plugin (service-gated; zero schema cost until paired).
+  run_cmd "$hermes" plugins enable hussh-whatsapp-archive || true
   if ! run_cmd "$hermes" tools post-setup ddgs; then
     warn "Could not install the DuckDuckGo search dependency; configure web search with 'hermes tools'."
     return 0

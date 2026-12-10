@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Hushh Labs
+# SPDX-License-Identifier: Apache-2.0
+name: hussh-whatsapp-archive
+version: 1.0.0
+description: >-
+  Owner-plane-only read, search, and on-demand backfill over the profile's
+  OS-independent WhatsApp bridge SQLite archive. Completely decoupled from
+  inbound agent triggering and structurally blocked inside WhatsApp containers.
+author: Hushh Labs
+provides_tools:
+  - whatsapp_list_chats
+  - whatsapp_read_history
+  - whatsapp_search_messages
+  - whatsapp_fetch_media

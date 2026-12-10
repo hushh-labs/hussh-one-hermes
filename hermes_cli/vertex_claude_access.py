@@ -86,7 +86,7 @@ def check_vertex_claude_model_access(
         return VertexClaudeAccessCheck(ok=True)
 
     try:
-        from agent.gemini_native_adapter import (
+        from agent.vertex_claude_runtime import (
             _resolve_vertex_location,
             _resolve_vertex_project,
         )

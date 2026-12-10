@@ -68,20 +68,43 @@ python_bin() {
   fi
 }
 
+resolve_pnpm_cmd() {
+  local pinned=""
+  if [[ -f "$REPO_ROOT/pm/lock.json" ]]; then
+    pinned="$("$(python_bin)" -c "import json,sys; d=json.load(open(sys.argv[1])); print((d.get('packages',{}).get('pnpm') or {}).get('version',''))" "$REPO_ROOT/pm/lock.json" 2>/dev/null || true)"
+  fi
+  if command -v pnpm >/dev/null 2>&1; then
+    if [[ -z "$pinned" || "$(pnpm --version 2>/dev/null || true)" == "$pinned" ]]; then
+      printf '%s\n' "pnpm"
+      return 0
+    fi
+  fi
+  if command -v corepack >/dev/null 2>&1 && [[ -n "$pinned" ]]; then
+    printf '%s\n' "corepack pnpm@${pinned}"
+    return 0
+  fi
+  if command -v pnpm >/dev/null 2>&1; then
+    printf '%s\n' "pnpm"
+    return 0
+  fi
+  return 1
+}
+
 refresh_runtime_dependencies() {
-  local python uv
-  local -a npm=()
+  local python uv pnpm_spec
+  local -a pnpm_cmd=()
   python="$(python_bin)"
   [[ -n "$python" && -x "$python" ]] || die "repository .venv Python is required for an update"
-  # Hermes pins an npm range because a short-lived npm 11.16 regression breaks
-  # workspace installs. Corepack gives every supported Node install the same
-  # known-good package manager without globally replacing the user's npm.
-  if command -v corepack >/dev/null 2>&1; then
-    npm=(corepack npm@11.17.0)
+  if [[ -f "$REPO_ROOT/pnpm-lock.yaml" ]]; then
+    pnpm_spec="$(resolve_pnpm_cmd || true)"
+    [[ -n "$pnpm_spec" ]] || die "pnpm (or corepack) is required for an update"
+    read -r -a pnpm_cmd <<<"$pnpm_spec"
+  elif command -v corepack >/dev/null 2>&1; then
+    pnpm_cmd=(corepack npm@11.17.0)
   elif command -v npm >/dev/null 2>&1; then
-    npm=(npm)
+    pnpm_cmd=(npm)
   else
-    die "npm or corepack is required for an update"
+    die "pnpm, npm, or corepack is required for an update"
   fi
 
   log "Reconciling Python and locked Node dependencies for the verified upstream revision..."
@@ -94,10 +117,17 @@ refresh_runtime_dependencies() {
   else
     "$python" -m pip install -e ".[all,dev]" || return
   fi
-  "${npm[@]}" ci || return
-  "${npm[@]}" run build --workspace @hermes/ink || return
-  "${npm[@]}" --prefix ui-tui run build || return
-  "${npm[@]}" --prefix web run build
+  if [[ -f "$REPO_ROOT/pnpm-lock.yaml" ]]; then
+    "${pnpm_cmd[@]}" install --frozen-lockfile || return
+    "${pnpm_cmd[@]}" --filter @hermes/ink run build || return
+    "${pnpm_cmd[@]}" --filter hermes-tui run build || return
+    "${pnpm_cmd[@]}" --filter web run build
+  else
+    "${pnpm_cmd[@]}" ci || return
+    "${pnpm_cmd[@]}" run build --workspace @hermes/ink || return
+    "${pnpm_cmd[@]}" --prefix ui-tui run build || return
+    "${pnpm_cmd[@]}" --prefix web run build
+  fi
 }
 
 validate_number() {

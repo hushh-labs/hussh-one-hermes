@@ -361,7 +361,7 @@ class TestVertexClaudeRuntimeRecovery:
         )
 
         monkeypatch.setattr(
-            "agent.gemini_native_adapter._resolve_vertex_project",
+            "agent.vertex_claude_runtime._resolve_vertex_project",
             lambda: ("test-project", "test"),
         )
         mock_builder = MagicMock(return_value=new_client)

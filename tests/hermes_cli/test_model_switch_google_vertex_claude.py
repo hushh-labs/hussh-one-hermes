@@ -13,11 +13,11 @@ from hermes_cli.vertex_ai_locations import (
 
 def _patch_vertex_runtime(monkeypatch):
     monkeypatch.setattr(
-        "agent.gemini_native_adapter._resolve_vertex_project",
+        "agent.vertex_claude_runtime._resolve_vertex_project",
         lambda: ("test-project", "test"),
     )
     monkeypatch.setattr(
-        "agent.gemini_native_adapter._resolve_vertex_location",
+        "agent.vertex_claude_runtime._resolve_vertex_location",
         lambda: "us-east5",
     )
     monkeypatch.setattr("hermes_cli.models.fetch_api_models", lambda *a, **k: None)

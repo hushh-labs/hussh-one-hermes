@@ -33,6 +33,8 @@ require_file "scripts/hussh-one-license-audit.py"
 require_file "hermes_cli/hussh_one_source_library/service.py"
 require_file "hermes_cli/hussh_one_source_library/steward.py"
 require_file "tools/hussh_one_source_library_tool.py"
+require_file "plugins/hussh_whatsapp_archive/__init__.py"
+require_file "scripts/whatsapp-bridge/history_store.js"
 
 if [[ -x ".venv/bin/python3" ]]; then
   PYTHON=".venv/bin/python3"
@@ -63,6 +65,12 @@ if [[ -x "scripts/run_tests.sh" ]]; then
     tests/agent/test_vertex_claude_integration.py \
     tests/hermes_cli/test_model_switch*.py \
     tests/gateway/test_whatsapp_reply_prefix.py \
+    tests/gateway/test_whatsapp_capsule.py \
+    tests/plugins/test_hussh_whatsapp_archive.py \
+    tests/tools/test_hussh_consent_mcp_custody.py \
+    tests/tui_gateway/test_hussh_one_tui_gateway.py \
+    tests/run_agent/test_hussh_one_vault_boundary.py \
+    tests/persistence_sqlite/core/test_owner_private_transcript_migration.py \
     tests/gateway/test_telegram_format.py \
     tests/agent/test_tool_guardrails.py \
     tests/agent/test_stall_guards.py \
@@ -87,6 +95,12 @@ else
     tests/agent/test_vertex_claude_integration.py \
     tests/hermes_cli/test_model_switch*.py \
     tests/gateway/test_whatsapp_reply_prefix.py \
+    tests/gateway/test_whatsapp_capsule.py \
+    tests/plugins/test_hussh_whatsapp_archive.py \
+    tests/tools/test_hussh_consent_mcp_custody.py \
+    tests/tui_gateway/test_hussh_one_tui_gateway.py \
+    tests/run_agent/test_hussh_one_vault_boundary.py \
+    tests/persistence_sqlite/core/test_owner_private_transcript_migration.py \
     tests/gateway/test_telegram_format.py \
     tests/agent/test_tool_guardrails.py \
     tests/agent/test_stall_guards.py \
@@ -107,6 +121,7 @@ command -v node >/dev/null 2>&1 || {
   exit 1
 }
 node --check scripts/whatsapp-bridge/bridge.js
+node --check scripts/whatsapp-bridge/history_store.js
 bash -n \
   scripts/hussh-one-bootstrap.sh \
   scripts/hussh-one-consent-repair.sh \

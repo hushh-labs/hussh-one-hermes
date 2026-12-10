@@ -74,6 +74,14 @@ license-files = ["LICENSE", "NOTICE", "LICENSES/*", "THIRD_PARTY_NOTICES.md"]
     )
 
 
+def test_license_audit_accepts_pnpm_workspace_lockfile(tmp_path):
+    _make_repository(tmp_path)
+    (tmp_path / "package-lock.json").unlink()
+    (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n", encoding="utf-8")
+
+    assert audit.audit_repository(tmp_path, changes=[]) == []
+
+
 def test_license_audit_passes_current_distribution():
     assert audit.audit_repository(ROOT) == []
 

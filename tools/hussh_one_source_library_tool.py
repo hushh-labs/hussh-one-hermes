@@ -15,7 +15,7 @@ from hermes_cli.hussh_one_source_library.pkm_service import SourceLibraryPkmServ
 from hermes_cli.hussh_one_source_library.service import SourceLibraryService
 from hermes_cli.hussh_one_source_library.sharing import SourceLibraryShareService
 from hermes_cli.hussh_one_source_library.steward import run_source_library_steward
-from tools.approval import request_fresh_action_consent
+from approval.gate import request_fresh_action_consent
 from tools.registry import registry, tool_error, tool_result
 
 

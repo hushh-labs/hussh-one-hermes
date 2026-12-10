@@ -157,18 +157,23 @@ def validate_metadata(root: Path, attribution: dict[str, Any]) -> list[str]:
     if not required_package_files.issubset(set(root_manifest.get("files", []))):
         errors.append("package.json: files must include the required legal artifacts")
 
-    try:
-        root_lock = _read_json(root / "package-lock.json")
-    except ValueError as exc:
-        errors.append(f"package-lock.json: {exc}")
-    else:
-        packages = root_lock.get("packages", {})
-        for workspace_path in ROOT_WORKSPACE_LOCK_PATHS:
-            key = "" if workspace_path == Path(".") else workspace_path.as_posix()
-            package = packages.get(key)
-            if not isinstance(package, dict) or package.get("license") != SPDX_EXPRESSION:
-                label = key or "root"
-                errors.append(f"package-lock.json: {label} license must be {SPDX_EXPRESSION!r}")
+    root_lock_path = root / "package-lock.json"
+    pnpm_lock_path = root / "pnpm-lock.yaml"
+    if root_lock_path.is_file():
+        try:
+            root_lock = _read_json(root_lock_path)
+        except ValueError as exc:
+            errors.append(f"package-lock.json: {exc}")
+        else:
+            packages = root_lock.get("packages", {})
+            for workspace_path in ROOT_WORKSPACE_LOCK_PATHS:
+                key = "" if workspace_path == Path(".") else workspace_path.as_posix()
+                package = packages.get(key)
+                if not isinstance(package, dict) or package.get("license") != SPDX_EXPRESSION:
+                    label = key or "root"
+                    errors.append(f"package-lock.json: {label} license must be {SPDX_EXPRESSION!r}")
+    elif not pnpm_lock_path.is_file():
+        errors.append("pnpm-lock.yaml: missing root workspace lockfile (expected pnpm-lock.yaml or package-lock.json)")
 
     try:
         bridge_lock = _read_json(root / "scripts/whatsapp-bridge/package-lock.json")

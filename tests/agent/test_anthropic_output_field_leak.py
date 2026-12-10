@@ -1,4 +1,4 @@
-"""Regression coverage for replaying Anthropic SDK response blocks.
+"""Regression: output-only SDK fields must not leak into Anthropic request input.
 
 Reproduces HTTP 400 `messages.N.content.M.text.parsed_output: Extra inputs are
 not permitted`. Anthropic SDK response blocks carry output-only attributes
@@ -11,20 +11,19 @@ normalize_response capture, _sanitize_replay_block (ordered-blocks replay), and
 _convert_content_part_to_anthropic (content-list replay).
 """
 import pytest
+from agent.anthropic_message_convert import _sanitize_replay_block, _convert_content_part_to_anthropic, _convert_assistant_message
 
-from agent.anthropic_adapter import (
-    _convert_assistant_message,
-    _convert_content_part_to_anthropic,
-    _sanitize_replay_block,
-)
+FORBIDDEN = {"parsed_output", "caller"}
 
 
 def _assert_clean(block):
+    """No forbidden output-only key, and no null citations, anywhere."""
     assert isinstance(block, dict)
-    assert "parsed_output" not in block
-    assert "caller" not in block
+    for k in FORBIDDEN:
+        assert k not in block, f"forbidden field {k!r} survived: {block}"
     if "citations" in block:
-        assert isinstance(block["citations"], list) and block["citations"]
+        assert isinstance(block["citations"], list) and block["citations"], \
+            "citations must be a non-empty list if present (None/[] is input-invalid)"
 
 
 class TestSanitizeReplayBlock:
@@ -42,47 +41,36 @@ class TestSanitizeReplayBlock:
         assert _sanitize_replay_block({"type": "server_tool_use", "foo": 1}) is None
 
 
-def test_sanitize_replay_tool_use_strips_caller_and_preserves_input():
-    result = _sanitize_replay_block(
-        {
-            "type": "tool_use",
-            "id": "toolu_1",
-            "name": "read_file",
-            "input": {"path": "a"},
-            "caller": {"type": "agent"},
-        }
-    )
-    _assert_clean(result)
-    assert result["name"] == "read_file"
-    assert result["input"] == {"path": "a"}
+class TestContentPartConversion:
+    def test_stored_text_block_with_parsed_output_cleaned(self):
+        # The exact content.N.text.parsed_output failure shape.
+        part = {"type": "text", "text": "hello", "parsed_output": None, "citations": None}
+        out = _convert_content_part_to_anthropic(part)
+        _assert_clean(out)
 
 
-def test_content_part_conversion_strips_sdk_only_fields():
-    result = _convert_content_part_to_anthropic(
-        {"type": "text", "text": "hello", "parsed_output": None, "citations": None}
-    )
-    _assert_clean(result)
-
-
-def test_ordered_anthropic_blocks_replay_cleanly_and_in_order():
-    result = _convert_assistant_message(
-        {
+class TestAssistantReplay:
+    def test_interleaved_blocks_replayed_clean_and_ordered(self):
+        m = {
             "role": "assistant",
             "anthropic_content_blocks": [
                 {"type": "thinking", "thinking": "plan", "signature": "s1"},
                 {"type": "text", "text": "doing it", "parsed_output": None, "citations": None},
-                {
-                    "type": "tool_use",
-                    "id": "toolu_1",
-                    "name": "read_file",
-                    "input": {"path": "a"},
-                    "caller": {"type": "agent"},
-                },
+                {"type": "tool_use", "id": "toolu_1", "name": "read_file",
+                 "input": {"path": "a"}, "caller": {"type": "agent"}},
             ],
         }
-    )
-    blocks = result["content"]
-    assert [block["type"] for block in blocks] == ["thinking", "text", "tool_use"]
-    for block in blocks:
-        _assert_clean(block)
-    assert blocks[0]["signature"] == "s1"
+        out = _convert_assistant_message(m)
+        blocks = out["content"]
+        # order preserved
+        assert [b["type"] for b in blocks] == ["thinking", "text", "tool_use"]
+        # every block clean
+        for b in blocks:
+            _assert_clean(b)
+        # signature + tool fields intact
+        assert blocks[0]["signature"] == "s1"
+        assert blocks[2]["name"] == "read_file"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

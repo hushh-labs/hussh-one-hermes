@@ -13,6 +13,7 @@ class GoogleVertexClaudeProfile(ProviderProfile):
         self,
         *,
         api_key: str | None = None,
+        base_url: str | None = None,
         timeout: float = 8.0,
     ) -> list[str] | None:
         """Vertex Claude has no OpenAI-style /models endpoint."""
@@ -34,6 +35,7 @@ google_vertex_claude = GoogleVertexClaudeProfile(
     base_url="https://aiplatform.googleapis.com",
     auth_type="gcp_sdk",
     supports_health_check=False,
+    supports_model_listing=False,
     default_aux_model="claude-sonnet-4-6",
     fallback_models=(
         "claude-fable-5",

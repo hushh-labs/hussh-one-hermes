@@ -35,7 +35,7 @@ FILE_STEWARD_CONTRACT = SOURCE_LIBRARY_STEWARD_CONTRACT
 def run_source_library_steward(*, request: str, parent_agent) -> str:
     if not request.strip() or len(request) > 4_000:
         raise ValueError("A bounded Source Library Steward request is required.")
-    from tools.delegate_tool import delegate_task
+    from agent.subagents.spawn import delegate_task
 
     vault_guide = ""
     try:

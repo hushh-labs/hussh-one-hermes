@@ -3,7 +3,6 @@
   "version": "1.0.0",
   "description": "WhatsApp bridge for Hermes Agent using Baileys",
   "private": true,
-  "license": "Apache-2.0 AND MIT",
   "type": "module",
   "scripts": {
     "start": "node bridge.js"
@@ -11,12 +10,13 @@
   "dependencies": {
     "@whiskeysockets/baileys": "7.0.0-rc13",
     "express": "^4.21.0",
-    "qrcode-terminal": "^0.12.0",
-    "pino": "^9.0.0"
+    "pino": "^9.0.0",
+    "playwright-core": "1.65.0",
+    "qrcode-terminal": "^0.12.0"
   },
   "overrides": {
     "protobufjs": "^7.5.5",
-    "body-parser": "1.20.6",
-    "qs": "6.16.0"
-  }
+    "body-parser": "1.20.9"
+  },
+  "license": "Apache-2.0 AND MIT"
 }

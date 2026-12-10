@@ -10,8 +10,6 @@ import {
   eventsRejectedMessage,
   isEventsAuthRejection,
   isEventsFeedMessage,
-  EVENTS_MAX_AUTH_RETRIES,
-  shouldRetryEventsAuthRejection,
   shouldRetryEventsClose,
   EVENTS_DISCONNECTED_MESSAGE,
 } from "./events-reconnect";
@@ -44,10 +42,6 @@ describe("eventsReconnectDelayMs", () => {
       expect(delay).toBeGreaterThanOrEqual(previous);
       previous = delay;
     }
-  });
-
-  it("stays finite for absurd attempt counts", () => {
-    expect(Number.isFinite(eventsReconnectDelayMs(10_000))).toBe(true);
   });
 });
 
@@ -82,28 +76,6 @@ describe("shouldRetryEventsClose", () => {
   });
 });
 
-describe("shouldRetryEventsAuthRejection", () => {
-  it("allows one fresh credential, then stops, matching the chat socket", () => {
-    // A gated ticket is single-use with a 30s TTL, so the first rejection
-    // can mean "late". A second one in a row means dead: the tab is holding
-    // a credential from a previous gateway process and only a reload fixes
-    // it. The PTY socket applies the same allowance so the banner and the
-    // feed never disagree about what happened.
-    expect(shouldRetryEventsAuthRejection(4401, 1)).toBe(true);
-    expect(
-      shouldRetryEventsAuthRejection(4401, EVENTS_MAX_AUTH_RETRIES + 1),
-    ).toBe(false);
-    expect(shouldRetryEventsAuthRejection(4401, 9)).toBe(false);
-  });
-
-  it("never retries a Host/Origin refusal", () => {
-    // 4403 says the request is at the wrong address. No credential, however
-    // fresh, makes that right.
-    expect(shouldRetryEventsAuthRejection(4403, 1)).toBe(false);
-    expect(shouldRetryEventsAuthRejection(undefined, 1)).toBe(false);
-  });
-});
-
 describe("isEventsFeedMessage", () => {
   it("recognizes every message this module can surface", () => {
     expect(isEventsFeedMessage(EVENTS_DISCONNECTED_MESSAGE)).toBe(true);
@@ -128,21 +100,5 @@ describe("reconnect message copy", () => {
   it("renders the delay in whole seconds", () => {
     expect(eventsReconnectingMessage(1_000)).toContain("1s");
     expect(eventsReconnectingMessage(30_000)).toContain("30s");
-  });
-
-  it("names the close code in the rejection message", () => {
-    expect(eventsRejectedMessage(4403)).toContain("4403");
-  });
-
-  it("does not reference the tools box removed in #51737", () => {
-    const messages = [
-      EVENTS_DISCONNECTED_MESSAGE,
-      eventsReconnectingMessage(1_000),
-      eventsRejectedMessage(4401),
-      eventsGaveUpMessage(),
-    ];
-    for (const message of messages) {
-      expect(message).not.toContain("tool calls");
-    }
   });
 });

@@ -5,7 +5,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, MutableSet
+import os
+from typing import Any, MutableSet, Optional
 
 from utils import base_url_hostname
 
@@ -16,6 +17,43 @@ from hermes_cli.vertex_ai_locations import (
 from hermes_cli.vertex_claude_access import candidate_locations_for_vertex_claude
 
 logger = logging.getLogger(__name__)
+
+_VERTEX_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+
+def _resolve_vertex_project() -> tuple[str, Optional[str]]:
+    for key in (
+        "GOOGLE_CLOUD_PROJECT",
+        "GCP_PROJECT",
+        "GOOGLE_PROJECT",
+        "GCLOUD_PROJECT",
+        "VERTEX_PROJECT_ID",
+    ):
+        value = os.getenv(key, "").strip()
+        if value:
+            return value, key
+
+    try:
+        import google.auth  # type: ignore
+
+        _, project = google.auth.default(scopes=[_VERTEX_SCOPE])
+        if isinstance(project, str) and project.strip():
+            return project.strip(), "google.auth.default()"
+    except Exception as exc:
+        logger.debug("Unable to resolve Vertex project from ADC: %s", exc)
+
+    return "", None
+
+
+def _resolve_vertex_location() -> str:
+    return (
+        os.getenv("GOOGLE_CLOUD_LOCATION")
+        or os.getenv("GCP_LOCATION")
+        or os.getenv("VERTEX_LOCATION")
+        or os.getenv("GOOGLE_CLOUD_REGION")
+        or os.getenv("GCP_REGION")
+        or "us-central1"
+    ).strip()
 
 
 _GOOGLE_CLAUDE_PROVIDERS = {
@@ -222,7 +260,6 @@ def try_recover_vertex_claude_location(
 
     try:
         from agent.anthropic_adapter import build_anthropic_vertex_client
-        from agent.gemini_native_adapter import _resolve_vertex_project
         from hermes_cli.timeouts import get_provider_request_timeout
 
         project_id, _project_source = _resolve_vertex_project()

@@ -10,7 +10,7 @@ from hermes_constants import get_hermes_home
 from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
 from hermes_cli.hussh_one_pkm.pkm import PkmClient
 from hermes_cli.hussh_one_pkm.service import HusshPkmWriteService
-from tools.approval import request_fresh_action_consent
+from approval.gate import request_fresh_action_consent
 from tools.registry import registry, tool_error, tool_result
 
 
