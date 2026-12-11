@@ -321,3 +321,76 @@ def test_read_history_imports_zip_export_through_bridge(tmp_path, monkeypatch):
     assert captured["path"] == "/archive/import-export"
     assert "https://youtu.be/old2019" in str(captured["body"]["text"])
     assert res["export_import"]["imported_messages"] == 1
+
+
+def test_read_history_refuses_crypt15_in_llm_tool_and_sweeps_pending_imports(tmp_path, monkeypatch):
+    import zipfile
+
+    db_path = tmp_path / "whatsapp" / "history.db"
+    _seed_archive_db(db_path)
+    monkeypatch.setenv("HERMES_WHATSAPP_HISTORY_DB", str(db_path))
+
+    # 1. Refuses encrypted .crypt15 inside LLM chat so backup key never enters model context
+    crypt_path = tmp_path / "msgstore.db.crypt15"
+    crypt_path.write_bytes(b"placeholder")
+    refused = archive.read_history(chat_name="muzikgasm", import_export_path=str(crypt_path))
+    assert refused["success"] is False
+    assert "hermes whatsapp import" in refused["error"]
+
+    # 2. Pending .zip in whatsapp/imports triggers automatic folder sweep before reading
+    imports_dir = db_path.parent / "imports"
+    imports_dir.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(imports_dir / "WhatsApp Chat with muzikgasm.zip", "w") as zf:
+        zf.writestr("_chat.txt", "[2/16/19, 9:15:00 PM] Aarav: https://youtu.be/drop2019\n")
+
+    seen_calls: list[tuple[str, str]] = []
+
+    def _fake_bridge(method: str, path: str, **_kwargs):
+        seen_calls.append((method, path))
+        return True, {"filesProcessed": 1, "importedMessages": 1, "errors": []}
+
+    monkeypatch.setattr(archive, "_bridge_request", _fake_bridge)
+    res = archive.read_history(chat_name="muzikgasm")
+    assert res["success"] is True
+    assert ("POST", "/archive/import-folder") in seen_calls
+
+
+def test_hermes_whatsapp_import_cli_end_to_end(tmp_path, monkeypatch):
+    import argparse
+    import shutil
+    import zipfile
+
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+
+    from hermes_cli.main_platform_setup import cmd_whatsapp
+    from hermes_cli.subcommands.whatsapp import build_whatsapp_parser
+
+    hermes_home = tmp_path / "hermes_home"
+    db_path = hermes_home / "whatsapp" / "history.db"
+    _seed_archive_db(db_path)
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.setenv("HERMES_WHATSAPP_HISTORY_DB", str(db_path))
+
+    zip_path = tmp_path / "WhatsApp Chat with muzikgasm.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("_chat.txt", "2/16/19, 9:15 PM - Aarav: CLI imported 2019 track\n")
+
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command")
+    build_whatsapp_parser(sub, cmd_whatsapp=cmd_whatsapp)
+
+    # Backward compatibility: `hermes whatsapp --passkey-browser /bin/chrome` still parses cleanly
+    compat_args = parser.parse_args(["whatsapp", "--passkey-browser", "/bin/chrome"])
+    assert compat_args.whatsapp_action is None
+    assert compat_args.passkey_browser == "/bin/chrome"
+
+    # New import subcommand runs real Node importer against temp history.db
+    imp_args = parser.parse_args(["whatsapp", "import", str(zip_path)])
+    assert imp_args.whatsapp_action == "import"
+    rc = imp_args.func(imp_args)
+    assert rc == 0
+
+    hits = archive.search_messages(query="CLI imported 2019", chat_name="muzikgasm")
+    assert hits["success"] is True
+    assert len(hits["matches"]) == 1

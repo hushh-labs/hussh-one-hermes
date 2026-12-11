@@ -4,10 +4,14 @@ Split out of ``hermes_cli/main.py``. Names that still live in main are imported 
 """
 
 import contextlib
+import getpass
 import json
+import os
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
 
 from hermes_cli.cli_output import line_input
 from hermes_cli.model_setup_flows_common import _say
@@ -186,8 +190,153 @@ def _whatsapp_has_paired_identity(session_dir):
     return isinstance(creds["me"].get("id"), str) and bool(creds["me"]["id"])
 
 
+def _resolve_whatsapp_import_paths(args) -> tuple[Path, Path]:
+    from hermes_constants import get_hermes_dir, get_hermes_home
+
+    session_dir = Path(os.path.abspath(os.path.expanduser(str(
+        get_hermes_dir("platforms/whatsapp/session", "whatsapp/session")
+    ))))
+    db_override = os.environ.get("HERMES_WHATSAPP_HISTORY_DB", "").strip()
+    if db_override:
+        db_path = Path(os.path.abspath(os.path.expanduser(db_override)))
+    else:
+        candidate = session_dir.parent / "history.db"
+        legacy = get_hermes_home() / "whatsapp" / "history.db"
+        db_path = candidate if candidate.is_file() or not legacy.is_file() else legacy
+
+    raw_input = str(getattr(args, "path", "") or "").strip()
+    if raw_input:
+        return db_path, Path(os.path.abspath(os.path.expanduser(raw_input)))
+    imports_dir = db_path.parent / "imports"
+    imports_dir.mkdir(parents=True, exist_ok=True)
+    return db_path, imports_dir
+
+
+def _resolve_whatsapp_import_node() -> str | None:
+    from hermes_constants import find_node_executable
+
+    node = find_node_executable("node") or shutil.which("node")
+    if node is not None:
+        return node
+    import pm
+
+    try:
+        pm.ensure("node", explicit=True)
+        installed = pm.installed_package("node")
+        if installed is None or installed.binary is None:
+            raise pm.InstallError("node", "Node.js binary is missing after preparation")
+        return str(installed.binary)
+    except pm.InstallError as exc:
+        print(f"✗ Node.js executable not found and preparation failed: {exc}")
+        return None
+
+
+def _print_whatsapp_import_summary(payload: dict) -> None:
+    earliest = int(payload.get("earliestTimestamp") or 0)
+    earliest_iso = datetime.fromtimestamp(earliest, tz=UTC).strftime("%Y-%m-%d") if earliest > 0 else "n/a"
+    stats = payload.get("archiveStats") or {}
+    kind = payload.get("kind")
+    if kind == "folder":
+        print(
+            f"✓ Swept {payload.get('folderPath')}: processed {payload.get('filesProcessed', 0)} file(s), "
+            f"imported {payload.get('importedMessages', 0):,} net-new message(s)."
+        )
+        for err_item in payload.get("errors") or []:
+            print(f"  ⚠ {err_item.get('file')}: {err_item.get('error')}")
+        return
+    if kind == "chat_export":
+        chat_meta = payload.get("chat") or {}
+        print(
+            f"✓ Imported {payload.get('importedMessages', 0):,} net-new message(s) into "
+            f"'{chat_meta.get('name') or chat_meta.get('chat_id')}' "
+            f"(skipped {payload.get('skippedDuplicates', 0):,} duplicate(s); earliest now {earliest_iso})."
+        )
+        return
+    print(
+        f"✓ Imported {payload.get('importedMessages', 0):,} net-new message(s) across "
+        f"{payload.get('importedChats', 0):,} chat(s) "
+        f"(archive total: {stats.get('messages', 0):,} messages across {stats.get('chats', 0):,} chats; earliest {earliest_iso})."
+    )
+
+
+def _cmd_whatsapp_import(args) -> int:
+    """Import full WhatsApp history (crypt15, msgstore.db, .zip/.txt, or drop folder) into history.db."""
+    from gateway.platforms.whatsapp_common import WhatsAppBridgeUnavailable, resolve_whatsapp_bridge_dir
+    from hermes_constants import with_hermes_node_path
+    from terminal_backends.local import hermes_subprocess_env
+
+    db_path, input_path = _resolve_whatsapp_import_paths(args)
+    if not input_path.exists():
+        print(f"✗ Import path not found: {input_path}")
+        return 1
+    try:
+        bridge_dir = resolve_whatsapp_bridge_dir()
+    except WhatsAppBridgeUnavailable as exc:
+        print(f"✗ {exc}")
+        return 1
+    cli_script = bridge_dir / "import_cli.mjs"
+    if not cli_script.is_file():
+        print(f"✗ Import helper not found at {cli_script}")
+        return 1
+    node = _resolve_whatsapp_import_node()
+    if node is None:
+        return 1
+
+    cmd = [node, str(cli_script), "--db", str(db_path), "--input", str(input_path)]
+    stdin_key: str | None = None
+    key_file = str(getattr(args, "key_file", "") or "").strip()
+    if key_file:
+        cmd.extend(["--key-file", os.path.abspath(os.path.expanduser(key_file))])
+    elif input_path.is_file() and input_path.name.lower().endswith(".crypt15"):
+        if not sys.stdin.isatty():
+            print("✗ Encrypted .crypt15 backup requires --key-file <path> in non-interactive mode.")
+            return 1
+        stdin_key = getpass.getpass("Enter your 64-digit WhatsApp E2EE backup key (hidden, never saved): ").strip()
+        if not stdin_key:
+            print("✗ Cancelled: no encryption key entered.")
+            return 1
+        cmd.append("--key-stdin")
+
+    for attr, flag, expand in (
+        ("wa_db", "--wa-db", True),
+        ("chat_name", "--chat-name", False),
+        ("chat_id", "--chat-id", False),
+        ("owner_name", "--owner-name", False),
+    ):
+        val = str(getattr(args, attr, "") or "").strip()
+        if val:
+            cmd.extend([flag, os.path.abspath(os.path.expanduser(val)) if expand else val])
+    if getattr(args, "merge_db", False):
+        cmd.append("--merge-db")
+    if getattr(args, "keep_files", False):
+        cmd.append("--keep-files")
+
+    proc = subprocess.run(
+        cmd,
+        cwd=str(bridge_dir),
+        env=with_hermes_node_path(hermes_subprocess_env()),
+        input=stdin_key,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=600,
+    )
+    payload = next(
+        (json.loads(line) for line in reversed((proc.stdout or proc.stderr or "").strip().splitlines()) if line.startswith("{")),
+        None,
+    )
+    if proc.returncode != 0 or not isinstance(payload, dict) or not payload.get("success"):
+        err = payload.get("error") if isinstance(payload, dict) else (proc.stderr or proc.stdout or "Unknown error").strip()
+        print(f"✗ WhatsApp import failed: {err}")
+        return 1
+    _print_whatsapp_import_summary(payload)
+    return 0
+
+
 def cmd_whatsapp(args):
     """Set up WhatsApp: choose mode, configure, install bridge, pair via QR."""
+    if getattr(args, "whatsapp_action", None) == "import":
+        return _cmd_whatsapp_import(args)
     from hermes_cli.main import _require_tty, get_hermes_home
     _require_tty("whatsapp")
     from hermes_cli.config import get_env_value, save_env_value

@@ -425,6 +425,105 @@ def _resolve_chat_in_db(conn: sqlite3.Connection, *, chat_id: str = "", chat_nam
     return dict(fuzzy) if fuzzy else None
 
 
+def _resolve_imports_dir() -> Path:
+    return resolve_history_db_path().parent / "imports"
+
+
+def _sweep_pending_imports_if_any() -> None:
+    """If the owner dropped .zip/.txt/.db files into whatsapp/imports, trigger a bridge sweep."""
+    imports_dir = _resolve_imports_dir()
+    if not imports_dir.is_dir():
+        return
+    try:
+        has_pending = any(
+            entry.is_file()
+            and not entry.name.startswith(".")
+            and entry.suffix.lower() in {".zip", ".txt", ".db"}
+            for entry in imports_dir.iterdir()
+        )
+    except OSError:
+        return
+    if has_pending:
+        _bridge_request("POST", "/archive/import-folder", body={"folderPath": str(imports_dir)}, timeout=60.0)
+
+
+def _import_export_path_via_bridge(
+    import_export_path: str,
+    *,
+    chat_id: str,
+    chat_name: str,
+) -> tuple[Optional[dict[str, Any]], str, Optional[str]]:
+    """Route an owner-provided export path through the bridge; returns (summary, updated_chat_id, error)."""
+    resolved_imp = Path(os.path.abspath(os.path.expanduser(str(import_export_path).strip())))
+    if resolved_imp.is_dir():
+        ok, imp = _bridge_request(
+            "POST",
+            "/archive/import-folder",
+            body={"folderPath": str(resolved_imp)},
+            timeout=120.0,
+        )
+        if not ok or not isinstance(imp, dict):
+            return None, chat_id, f"Failed to import WhatsApp export folder: {imp}"
+        return (
+            {
+                "files_processed": imp.get("filesProcessed", 0),
+                "imported_messages": imp.get("importedMessages", 0),
+                "errors": imp.get("errors", []),
+            },
+            chat_id,
+            None,
+        )
+    if resolved_imp.name.lower().endswith(".crypt15"):
+        return (
+            None,
+            chat_id,
+            (
+                "Encrypted Android .crypt15 backups require the owner's 64-digit end-to-end backup key, "
+                "which must never enter LLM chat context. Run `hermes whatsapp import "
+                f'"{resolved_imp}"` in your local terminal to decrypt and merge 100% of all chats safely offline.'
+            ),
+        )
+    if resolved_imp.suffix.lower() in {".db", ".sqlite"}:
+        ok, imp = _bridge_request(
+            "POST",
+            "/archive/import-android-backup",
+            body={"backupPath": str(resolved_imp)},
+            timeout=180.0,
+        )
+        if not ok or not isinstance(imp, dict):
+            return None, chat_id, f"Failed to import Android msgstore database: {imp}"
+        return (
+            {
+                "schema_kind": imp.get("schemaKind", ""),
+                "imported_chats": imp.get("importedChats", 0),
+                "imported_messages": imp.get("importedMessages", 0),
+            },
+            chat_id,
+            None,
+        )
+    export_text = _read_whatsapp_export_text(import_export_path)
+    ok, imp = _bridge_request(
+        "POST",
+        "/archive/import-export",
+        body={"chatId": chat_id, "chatName": chat_name, "text": export_text},
+        timeout=30.0,
+    )
+    if not ok or not isinstance(imp, dict):
+        return None, chat_id, f"Failed to import WhatsApp export: {imp}"
+    next_chat_id = chat_id
+    if not next_chat_id and isinstance(imp.get("chat"), dict):
+        next_chat_id = str(imp["chat"].get("chat_id") or "")
+    return (
+        {
+            "imported_messages": imp.get("importedMessages", 0),
+            "skipped_duplicates": imp.get("skippedDuplicates", 0),
+            "total_parsed": imp.get("totalParsed", 0),
+        },
+        next_chat_id,
+        None,
+    )
+
+
 def read_history(
     *,
     chat_id: str = "",
@@ -445,24 +544,14 @@ def read_history(
     backfill_summary: Optional[dict[str, Any]] = None
     import_summary: Optional[dict[str, Any]] = None
 
+    _sweep_pending_imports_if_any()
+
     if str(import_export_path or "").strip():
-        export_text = _read_whatsapp_export_text(import_export_path)
-        ok, imp = _bridge_request(
-            "POST",
-            "/archive/import-export",
-            body={"chatId": chat_id, "chatName": chat_name, "text": export_text},
-            timeout=30.0,
+        import_summary, chat_id, import_err = _import_export_path_via_bridge(
+            import_export_path, chat_id=chat_id, chat_name=chat_name
         )
-        if ok and isinstance(imp, dict):
-            import_summary = {
-                "imported_messages": imp.get("importedMessages", 0),
-                "skipped_duplicates": imp.get("skippedDuplicates", 0),
-                "total_parsed": imp.get("totalParsed", 0),
-            }
-            if not chat_id and isinstance(imp.get("chat"), dict):
-                chat_id = str(imp["chat"].get("chat_id") or "")
-        else:
-            return {"success": False, "error": f"Failed to import WhatsApp export: {imp}"}
+        if import_err:
+            return {"success": False, "error": import_err}
 
     if pages > 0:
         ok, bf = _bridge_request(
@@ -591,9 +680,9 @@ def read_history(
         )
         out["history_boundary_notice"] = (
             f"DO NOT claim {formatted_chat.get('earliest_utc') or 'the earliest archived message'} is the true beginning of this chat.{created_hint} "
-            "WhatsApp end-to-end encrypted companion devices only receive recent synced history (~1 year) while older messages stay exclusively on the owner's primary phone. "
-            "To inspect messages older than the companion sync cutoff, tell the owner to export the chat once from WhatsApp on their phone "
-            "(Export Chat -> Without Media as .txt or .zip) and pass the local file path to whatsapp_read_history(import_export_path=...)."
+            "WhatsApp end-to-end encrypted companion devices hit a hard primary-phone sync ceiling (1 to 3 years max) while older messages stay exclusively on the owner's phone. "
+            "To unlock full Day-1 history across ALL chats, the owner can run `hermes whatsapp import /path/to/msgstore.db.crypt15` locally with their Android 64-digit E2EE backup key; "
+            f"for a single chat, they can tap Export Chat -> Without Media on their phone and drop the .zip/.txt into {_resolve_imports_dir()} (auto-imported) or pass its path via whatsapp_read_history(import_export_path=...)."
         )
     if not bounded and backfill_summary and "No anchor message archived yet" in str(backfill_summary.get("note") or ""):
         out["empty_archive_guidance"] = (

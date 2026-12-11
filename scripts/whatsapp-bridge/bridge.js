@@ -19,7 +19,7 @@
  *   node bridge.js --port 3000 --session ~/.hermes/whatsapp/session
  */
 
-import { makeWASocket, useMultiFileAuthState, DisconnectReason, DEFAULT_CONNECTION_CONFIG, fetchLatestBaileysVersion, fetchLatestWaWebVersion, downloadMediaMessage, getAggregateVotesInPollMessage, decryptPollVote, getKeyAuthor, jidNormalizedUser } from '@whiskeysockets/baileys';
+import { makeWASocket, useMultiFileAuthState, DisconnectReason, DEFAULT_CONNECTION_CONFIG, fetchLatestBaileysVersion, fetchLatestWaWebVersion, downloadMediaMessage, getAggregateVotesInPollMessage, decryptPollVote, getKeyAuthor, jidNormalizedUser, proto } from '@whiskeysockets/baileys';
 import express from 'express';
 import { Boom } from '@hapi/boom';
 import pino from 'pino';
@@ -35,6 +35,7 @@ import { attachPasskeyFlow, loadPasskeySigner } from './passkey_socket.js';
 import { matchesAllowedSender, matchesAllowedUser, matchesInboundWhatsAppGroup, parseAllowedUsers } from './allowlist.js';
 import { isSelfChatJid, shouldRejectNonOwnerSelfChatEvent, shouldRejectFromMeEvent } from './self_chat_gate.js';
 import { WhatsAppHistoryStore } from './history_store.js';
+import { installDesktopHistorySyncConfig, importAndroidMsgstore } from './android_backup_import.js';
 import { createOutboundIdTracker } from './outbound_ids.js';
 import { classifyOwnerMessageGate } from './owner_message_gate.js';
 import { bridgeAuthProof, createBridgeAuthMiddleware } from './bridge_auth.js';
@@ -67,6 +68,8 @@ import {
 
 // First statement: helpers capture console.log as a default at call time below.
 installConsoleStamps();
+// Enable Desktop-class multi-year historySyncConfig whenever fresh pairing sets requireFullSync.
+installDesktopHistorySyncConfig(proto);
 
 // Parse CLI args
 const args = process.argv.slice(2);
@@ -108,6 +111,7 @@ const PORT = parseInt(getArg('port', '8473'), 10);
 const SESSION_DIR = getArg('session', path.join(process.env.HOME || '~', '.hermes', 'whatsapp', 'session'));
 const HISTORY_DB_PATH = process.env.HERMES_WHATSAPP_HISTORY_DB
   || path.join(path.dirname(path.resolve(SESSION_DIR)), 'history.db');
+const IMPORTS_DIR = path.join(path.dirname(path.resolve(HISTORY_DB_PATH)), 'imports');
 const RESYNC_HISTORY = args.includes('--resync-history')
   || ['1', 'true', 'yes', 'on'].includes(String(process.env.WHATSAPP_RESYNC_HISTORY || '').toLowerCase());
 // Cache directories: the Python gateway passes the profile-aware paths via
@@ -1636,6 +1640,58 @@ app.post('/archive/import-export', (req, res) => {
   }
 });
 
+// Import a full Android WhatsApp backup (msgstore.db.crypt15 + 64-digit key, or decrypted msgstore.db)
+app.post('/archive/import-android-backup', (req, res) => {
+  if (!historyStore) {
+    return res.status(503).json({ error: 'History archive store is unavailable' });
+  }
+  const backupPath = String(req.body?.backupPath || '').trim();
+  const keyHex = String(req.body?.keyHex || '').trim();
+  const waDbPath = String(req.body?.waDbPath || '').trim();
+  if (!backupPath) {
+    return res.status(400).json({ error: 'backupPath is required' });
+  }
+  try {
+    const result = importAndroidMsgstore({ store: historyStore, backupPath, keyHex, waDbPath });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Sweep drop folder (default ~/.hermes/whatsapp/imports) for .zip/.txt chat exports or msgstore.db
+app.post('/archive/import-folder', (req, res) => {
+  if (!historyStore) {
+    return res.status(503).json({ error: 'History archive store is unavailable' });
+  }
+  const folderPath = String(req.body?.folderPath || IMPORTS_DIR).trim();
+  const ownerName = String(req.body?.ownerName || sock?.user?.name || '').trim();
+  const archiveProcessed = req.body?.archiveProcessed !== false;
+  try {
+    const result = historyStore.importExportFolder({ folderPath, ownerName, archiveProcessed });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Non-destructively merge another Hermes history.db into this archive
+app.post('/archive/merge-db', (req, res) => {
+  if (!historyStore) {
+    return res.status(503).json({ error: 'History archive store is unavailable' });
+  }
+  const sourceDbPath = String(req.body?.sourceDbPath || '').trim();
+  if (!sourceDbPath) {
+    return res.status(400).json({ error: 'sourceDbPath is required' });
+  }
+  try {
+    const result = historyStore.mergeHistoryDb(sourceDbPath);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // Bounded on-demand peer history backfill via Baileys sock.fetchMessageHistory()
 app.post('/archive/backfill', async (req, res) => {
   if (!historyStore) {
@@ -1846,7 +1902,25 @@ if (PAIR_ONLY) {
     console.log(`🌉 WhatsApp bridge listening on port ${PORT} (mode: ${WHATSAPP_MODE})`);
     console.log(`📁 Session stored in: ${SESSION_DIR}`);
     if (historyStore) {
+      try { mkdirSync(IMPORTS_DIR, { recursive: true, mode: 0o700 }); } catch {}
+      const sweepImports = () => {
+        try {
+          const res = historyStore.importExportFolder({
+            folderPath: IMPORTS_DIR,
+            ownerName: String(sock?.user?.name || '').trim(),
+            archiveProcessed: true,
+          });
+          if (res.filesProcessed > 0) {
+            console.log(
+              `[bridge] Auto-imported ${res.importedMessages} message(s) from ${res.filesProcessed} export file(s) in ${IMPORTS_DIR}.`
+            );
+          }
+        } catch (err) {
+          console.warn('[bridge] Imports folder sweep warning:', err.message);
+        }
+      };
       setImmediate(() => {
+        sweepImports();
         try {
           const seed = historyStore.seedFromWhatsAppDesktop();
           if (seed.importedMessages > 0) {
@@ -1860,6 +1934,7 @@ if (PAIR_ONLY) {
           console.warn('[bridge] Optional local WhatsApp Desktop archive seed skipped:', err.message);
         }
       });
+      setInterval(sweepImports, 60_000).unref();
     }
     if (ALLOWED_USERS.size > 0) {
       console.log(`🔒 Allowed users: ${Array.from(ALLOWED_USERS).join(', ')}`);

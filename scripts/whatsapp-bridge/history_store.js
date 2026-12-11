@@ -16,8 +16,13 @@
 
 import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'node:fs';
 import path from 'node:path';
+import {
+  importAndroidMsgstore,
+  inferChatNameFromExportFilename,
+  readExportTextFromPath,
+} from './android_backup_import.js';
 
 const STATUS_JIDS = new Set(['status@broadcast']);
 const APPLE_CORE_DATA_EPOCH_OFFSET = 978307200;
@@ -950,22 +955,7 @@ export class WhatsAppHistoryStore {
       }
 
       // Recompute exact chat counters and timestamp bounds in one pass
-      this.db.exec('BEGIN IMMEDIATE;');
-      try {
-        this.db.exec(`
-          UPDATE chats
-          SET
-            message_count = COALESCE((SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
-            earliest_message_ts = COALESCE((SELECT MIN(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id AND m.timestamp > 0), 0),
-            last_message_ts = COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
-            updated_at = ${now}
-          WHERE EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = chats.chat_id)
-        `);
-        this.db.exec('COMMIT;');
-      } catch (err) {
-        try { this.db.exec('ROLLBACK;'); } catch {}
-        throw err;
-      }
+      this.recomputeAllChatStats(now);
 
       this.setMeta('desktop_seed_completed', '1');
       this.setMeta('desktop_seed_messages', String(importedMessages));
@@ -1243,6 +1233,225 @@ export class WhatsAppHistoryStore {
       totalArchived: updated?.message_count || 0,
       earliestTimestamp: updated?.earliest_message_ts || 0,
       latestTimestamp: updated?.last_message_ts || 0,
+    };
+  }
+
+  recomputeAllChatStats(now = Math.floor(Date.now() / 1000)) {
+    const ts = Number(now) || Math.floor(Date.now() / 1000);
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.prepare(`
+        UPDATE chats
+        SET
+          message_count = COALESCE((SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+          earliest_message_ts = COALESCE((SELECT MIN(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id AND m.timestamp > 0), 0),
+          last_message_ts = COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+          updated_at = ?
+        WHERE EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = chats.chat_id)
+      `).run(ts);
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      try { this.db.exec('ROLLBACK;'); } catch {}
+      throw err;
+    }
+  }
+
+  /**
+   * Non-destructively merge another Hermes `history.db` into this archive.
+   * Deduplicates all messages by `(chat_id, message_id)` while preserving every
+   * existing row and firing FTS5 triggers cleanly.
+   */
+  mergeHistoryDb(sourceDbPath) {
+    const resolved = path.resolve(String(sourceDbPath || '').trim());
+    if (!resolved || !existsSync(resolved)) {
+      throw new Error(`Source history database not found: ${resolved}`);
+    }
+    if (resolved === path.resolve(this.dbPath)) {
+      throw new Error('Source history database cannot be the same file as the target archive.');
+    }
+    const src = new DatabaseSync(resolved, { readOnly: true });
+    const now = Math.floor(Date.now() / 1000);
+    let importedChats = 0;
+    let importedMessages = 0;
+    try {
+      const chatRows = src.prepare(
+        'SELECT chat_id, name, is_group, participant_count FROM chats'
+      ).all();
+      const contactRows = src.prepare(
+        'SELECT jid, lid, push_name, notify_name FROM contacts'
+      ).all();
+
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        for (const ch of chatRows) {
+          if (isIgnoredChatId(ch.chat_id)) continue;
+          const res = this._stmtUpsertChat.run(
+            String(ch.chat_id),
+            String(ch.name || ''),
+            Number(ch.is_group) ? 1 : 0,
+            Number(ch.participant_count) || 0,
+            now,
+          );
+          if (res.changes > 0) importedChats += 1;
+        }
+        for (const ct of contactRows) {
+          if (!ct.jid || isIgnoredChatId(ct.jid)) continue;
+          this._stmtUpsertContact.run(
+            String(ct.jid),
+            String(ct.lid || ''),
+            String(ct.push_name || ''),
+            String(ct.notify_name || ''),
+            now,
+          );
+        }
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        try { this.db.exec('ROLLBACK;'); } catch {}
+        throw err;
+      }
+
+      const msgStmt = src.prepare(`
+        SELECT chat_id, message_id, sender_id, sender_name, from_me, timestamp,
+               body, message_type, has_media, media_type, media_mime, media_file_name,
+               quoted_message_id, quoted_text, raw_media_json
+        FROM messages
+        ORDER BY rowid ASC
+      `);
+      const BATCH_SIZE = 5000;
+      let batchCount = 0;
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        for (const m of msgStmt.iterate()) {
+          if (isIgnoredChatId(m.chat_id)) continue;
+          const res = this._stmtInsertMsg.run(
+            String(m.chat_id),
+            String(m.message_id),
+            String(m.sender_id || ''),
+            String(m.sender_name || ''),
+            Number(m.from_me) ? 1 : 0,
+            Number(m.timestamp) || 0,
+            String(m.body || ''),
+            String(m.message_type || 'text'),
+            Number(m.has_media) ? 1 : 0,
+            String(m.media_type || ''),
+            String(m.media_mime || ''),
+            String(m.media_file_name || ''),
+            String(m.quoted_message_id || ''),
+            String(m.quoted_text || ''),
+            m.raw_media_json ?? null,
+          );
+          if (res.changes > 0) importedMessages += 1;
+          batchCount += 1;
+          if (batchCount >= BATCH_SIZE) {
+            this.db.exec('COMMIT;');
+            this.db.exec('BEGIN IMMEDIATE;');
+            batchCount = 0;
+          }
+        }
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        try { this.db.exec('ROLLBACK;'); } catch {}
+        throw err;
+      }
+
+      this.recomputeAllChatStats(now);
+      const bounds = this.db.prepare(
+        'SELECT MIN(timestamp) AS min_ts, MAX(timestamp) AS max_ts FROM messages WHERE timestamp > 0'
+      ).get();
+      return {
+        importedChats,
+        importedMessages,
+        earliestTimestamp: bounds?.min_ts || 0,
+        latestTimestamp: bounds?.max_ts || 0,
+        archiveStats: this.stats(),
+      };
+    } finally {
+      try { src.close(); } catch {}
+    }
+  }
+
+  /**
+   * Scan a local drop folder (e.g. `~/.hermes/whatsapp/imports`) and idempotently
+   * import any WhatsApp `.zip`/`.txt` chat exports or decrypted `msgstore.db` files.
+   * Moves successfully processed files into `<folderPath>/processed/`.
+   */
+  importExportFolder({ folderPath, ownerName = '', archiveProcessed = true } = {}) {
+    const dir = path.resolve(String(folderPath || '').trim());
+    if (!dir || !existsSync(dir)) {
+      return { folderPath: dir, filesProcessed: 0, importedMessages: 0, results: [], errors: [] };
+    }
+    const entries = readdirSync(dir).sort();
+    const results = [];
+    const errors = [];
+    let importedMessages = 0;
+    const processedDir = path.join(dir, 'processed');
+
+    for (const name of entries) {
+      if (name.startsWith('.') || name === 'processed') continue;
+      const fullPath = path.join(dir, name);
+      let st;
+      try {
+        st = statSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (!st.isFile()) continue;
+      const lower = name.toLowerCase();
+      try {
+        let outcome = null;
+        if (lower.endsWith('.zip') || lower.endsWith('.txt')) {
+          const inferredName = inferChatNameFromExportFilename(fullPath);
+          const text = readExportTextFromPath(fullPath);
+          const imp = this.importChatExport({
+            chatName: inferredName,
+            text,
+            ownerName,
+          });
+          outcome = {
+            file: name,
+            kind: 'chat_export',
+            chatName: imp.chat?.name || inferredName,
+            chatId: imp.chat?.chat_id || '',
+            importedMessages: imp.importedMessages,
+            skippedDuplicates: imp.skippedDuplicates,
+          };
+          importedMessages += imp.importedMessages;
+        } else if (lower.endsWith('.db') && !lower.endsWith('.crypt15')) {
+          const imp = importAndroidMsgstore({ store: this, backupPath: fullPath });
+          outcome = {
+            file: name,
+            kind: 'android_msgstore',
+            schemaKind: imp.schemaKind,
+            importedChats: imp.importedChats,
+            importedMessages: imp.importedMessages,
+          };
+          importedMessages += imp.importedMessages;
+        } else {
+          continue;
+        }
+        results.push(outcome);
+        if (archiveProcessed) {
+          mkdirSync(processedDir, { recursive: true });
+          let dest = path.join(processedDir, name);
+          if (existsSync(dest)) {
+            const ext = path.extname(name);
+            const stem = path.basename(name, ext);
+            dest = path.join(processedDir, `${stem}_${Date.now()}${ext}`);
+          }
+          renameSync(fullPath, dest);
+        }
+      } catch (err) {
+        errors.push({ file: name, error: err.message });
+      }
+    }
+
+    return {
+      folderPath: dir,
+      filesProcessed: results.length,
+      importedMessages,
+      results,
+      errors,
+      archiveStats: this.stats(),
     };
   }
 
