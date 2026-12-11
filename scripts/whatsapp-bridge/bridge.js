@@ -1667,15 +1667,18 @@ app.post('/archive/backfill', async (req, res) => {
     return res.status(404).json({ error: `Chat not found: ${chatId || chatName}` });
   }
 
-  // First pull any newly-loaded older/newer messages for this chat from macOS
-  // WhatsApp Desktop (fast single-chat read-only delta sync, no-op elsewhere).
+  // Optional single-chat read-only delta sync from macOS WhatsApp Desktop.
+  // Opt-in only (syncDesktop=true) so default phone backfill never blocks the
+  // bridge event loop on macOS Group Container TCC permission prompts.
   let desktopSyncedCount = 0;
-  try {
-    const delta = historyStore.syncChatFromWhatsAppDesktop({ chatId: chat.chat_id });
-    if (delta.importedMessages > 0) {
-      desktopSyncedCount = delta.importedMessages;
-    }
-  } catch {}
+  if (req.body?.syncDesktop) {
+    try {
+      const delta = historyStore.syncChatFromWhatsAppDesktop({ chatId: chat.chat_id });
+      if (delta.importedMessages > 0) {
+        desktopSyncedCount = delta.importedMessages;
+      }
+    } catch {}
+  }
 
   let totalAdded = desktopSyncedCount;
   let pagesRequested = 0;

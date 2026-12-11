@@ -592,8 +592,8 @@ def read_history(
         out["history_boundary_notice"] = (
             f"DO NOT claim {formatted_chat.get('earliest_utc') or 'the earliest archived message'} is the true beginning of this chat.{created_hint} "
             "WhatsApp end-to-end encrypted companion devices only receive recent synced history (~1 year) while older messages stay exclusively on the owner's primary phone. "
-            "To inspect messages older than the companion sync cutoff, tell the owner they can either scroll up in WhatsApp Desktop (auto-synced on next backfill) "
-            "or export the chat from their phone (Export Chat -> Without Media as .txt or .zip) and pass the file path to whatsapp_read_history(import_export_path=...)."
+            "To inspect messages older than the companion sync cutoff, tell the owner to export the chat once from WhatsApp on their phone "
+            "(Export Chat -> Without Media as .txt or .zip) and pass the local file path to whatsapp_read_history(import_export_path=...)."
         )
     if not bounded and backfill_summary and "No anchor message archived yet" in str(backfill_summary.get("note") or ""):
         out["empty_archive_guidance"] = (
