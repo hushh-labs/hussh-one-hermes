@@ -463,6 +463,7 @@ def _hussh_one_setup_output(arg: str) -> str:
                 "ok": "signed in; presence heartbeat is live",
                 "expired": "EXPIRED — this device stopped reporting to One. Repair with /hussh-one reconnect (keeps your vault)",
                 "revoked": "revoked in One; local copy sealed",
+                "keychain_approval_required": "macOS Keychain approval required for this Python runtime (click Always Allow)",
                 "indeterminate": "could not be checked just now",
                 "not_connected": "not connected",
             }.get(str(session.get("session")), "unknown")

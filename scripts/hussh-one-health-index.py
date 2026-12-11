@@ -540,7 +540,9 @@ def probe_puppy_one() -> None:
     try:
         from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
 
-        health = get_profile_bridge().session_health()
+        # Background doctor / health-index runs must never pop a macOS Keychain
+        # password dialog (same non-interactive invariant as probe_source_library).
+        health = get_profile_bridge().session_health(non_interactive=True)
         session = str(health.get("session") or "indeterminate")
         if session == "ok":
             add(harness, "hussh-one-link", OK, "signed in; presence heartbeat is live")
@@ -556,6 +558,14 @@ def probe_puppy_one() -> None:
             )
         elif session == "revoked":
             add(harness, "hussh-one-link", WARN, "device revoked in One; local copy sealed")
+        elif session == "keychain_approval_required":
+            add(
+                harness,
+                "hussh-one-link",
+                INFO,
+                "macOS Keychain access not pre-approved for this Python runtime; "
+                "skipped non-interactively (approve via /hussh-one status if desired)",
+            )
         else:
             add(harness, "hussh-one-link", INFO, "link state could not be checked")
     except Exception as e:

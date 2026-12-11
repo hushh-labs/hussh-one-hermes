@@ -79,7 +79,14 @@ async def hussh_one_status(request: Request, profile: Optional[str] = None):
         onboarding: dict[str, Any] = {"remote_vault": "not_connected"}
         if identity.get("connected"):
             try:
-                preflight = await run_in_threadpool(bridge.vault_preflight)
+                from hermes_cli.hussh_one_pkm.bridge import HusshVaultBridge
+
+                preflight_fn = (
+                    (lambda: bridge.vault_preflight(non_interactive=True))
+                    if isinstance(bridge, HusshVaultBridge)
+                    else bridge.vault_preflight
+                )
+                preflight = await run_in_threadpool(preflight_fn)
                 onboarding["remote_vault"] = (
                     "available" if preflight.get("vault_exists") else "not_created"
                 )

@@ -103,3 +103,43 @@ test('bootstrap sync latch enables once on fresh pair, latches off after complet
   store.markBootstrapSync408Tripped();
   assert.equal(store.shouldEnableBootstrapSync({ explicitResync: false, hasExistingCreds: false }), false);
 });
+
+test('imports Android and iOS WhatsApp chat exports idempotently and deduplicates against existing rows', (t) => {
+  const { store } = makeTempStore(t);
+  const chatId = '919819142552-1550226736@g.us';
+  store.upsertChat({ chatId, name: '#Muzikgasm', isGroup: true, participantCount: 12 });
+
+  const exportText = [
+    '2/15/19, 10:32 AM - Messages and calls are end-to-end encrypted.',
+    '2/16/19, 9:15 PM - Aarav: https://youtu.be/oldTrack2019',
+    'second line comment on the 2019 track',
+    '[2/25/25, 8:04:25\u202fPM] Kushal: https://youtu.be/kzQTc0-iBX8',
+    '3/1/20, 11:00 AM - Riya: <Media omitted>',
+  ].join('\n');
+
+  const first = store.importChatExport({
+    chatId,
+    chatName: '#Muzikgasm',
+    text: exportText,
+    ownerName: 'Kushal',
+  });
+  assert.equal(first.totalParsed, 2);
+  assert.equal(first.importedMessages, 2);
+  assert.equal(first.totalArchived, 2);
+
+  // Re-importing the exact same export is 100% idempotent
+  const second = store.importChatExport({
+    chatId,
+    chatName: '#Muzikgasm',
+    text: exportText,
+    ownerName: 'Kushal',
+  });
+  assert.equal(second.importedMessages, 0);
+  assert.equal(second.skippedDuplicates, 2);
+  assert.equal(second.totalArchived, 2);
+
+  const hits = store.searchMessages({ query: 'oldTrack2019', chatId });
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].sender_name, 'Aarav');
+  assert.match(hits[0].body, /second line comment/);
+});

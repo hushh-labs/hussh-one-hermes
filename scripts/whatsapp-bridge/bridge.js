@@ -354,15 +354,15 @@ function notifyBackfillWaiters(chatIds, insertedCount) {
     if (!list || list.length === 0) continue;
     while (list.length > 0) {
       const resolve = list.shift();
-      try { resolve(insertedCount); } catch {}
+      try { resolve({ arrived: true, inserted: insertedCount }); } catch {}
     }
     _backfillWaiters.delete(cid);
   }
 }
-function waitForBackfillArrival(chatId, timeoutMs = 10000) {
+function waitForBackfillArrival(chatId, timeoutMs = 20000) {
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (count) => {
+    const finish = (outcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -372,9 +372,9 @@ function waitForBackfillArrival(chatId, timeoutMs = 10000) {
         if (idx >= 0) list.splice(idx, 1);
         if (list.length === 0) _backfillWaiters.delete(chatId);
       }
-      resolve(count);
+      resolve(outcome);
     };
-    const timer = setTimeout(() => finish(0), timeoutMs);
+    const timer = setTimeout(() => finish({ arrived: false, inserted: 0 }), timeoutMs);
     if (!_backfillWaiters.has(chatId)) _backfillWaiters.set(chatId, []);
     _backfillWaiters.get(chatId).push(finish);
   });
@@ -598,15 +598,25 @@ async function startSocket() {
     })
   );
 
+  const browserProfile = enableBootstrapSync
+    ? (process.platform === 'darwin'
+      ? ['Mac OS', 'Desktop', '14.4.1']
+      : process.platform === 'win32'
+        ? ['Windows', 'Desktop', '10.0']
+        : ['Hermes Agent', 'Chrome', '120.0'])
+    : ['Hermes Agent', 'Chrome', '120.0'];
+
   sock = makeWASocket({
     ...(version ? { version } : {}),
     auth: state,
     logger,
     printQRInTerminal: false,
-    browser: ['Hermes Agent', 'Chrome', '120.0'],
+    browser: browserProfile,
     // Latched bootstrap sync: enabled once on fresh pair or explicit --resync-history,
     // latched off after completion or 408 trip so reconnects never flap.
     syncFullHistory: enableBootstrapSync,
+    // Explicitly accept all history sync batches (including ON_DEMAND and FULL).
+    shouldSyncHistoryMessage: () => true,
     markOnlineOnConnect: false,
     connectTimeoutMs: 60_000,
     defaultQueryTimeoutMs: 60_000,
@@ -634,9 +644,13 @@ async function startSocket() {
           historyStore.markBootstrapSyncCompleted();
         }
         const touchedChats = new Set();
+        for (const c of chats || []) {
+          if (c?.id) touchedChats.add(String(c.id));
+        }
         for (const m of messages || []) {
           if (m?.key?.remoteJid) touchedChats.add(String(m.key.remoteJid));
         }
+        console.log(`[bridge] history sync batch: syncType=${syncType ?? 'unknown'} chats=${chats.length} messages=${messages.length} inserted=${inserted}`);
         if (touchedChats.size > 0) notifyBackfillWaiters(touchedChats, inserted);
       } catch (err) {
         console.warn('[bridge] history sync persist warning:', err.message);
@@ -1194,6 +1208,7 @@ app.get('/auth-proof', (req, res) => {
 // requires `Authorization: Bearer <HERMES_WHATSAPP_BRIDGE_TOKEN>`. JSON bodies are parsed only
 // after the gate so an unauthenticated caller cannot drive the body parser.
 app.use(createBridgeAuthMiddleware(BRIDGE_TOKEN));
+app.use('/archive/import-export', express.json({ limit: '30mb' }));
 app.use(express.json());
 
 // Poll for new messages (long-poll style)
@@ -1599,6 +1614,29 @@ app.post('/archive/seed-desktop', (req, res) => {
   res.json({ success: !result.error, ...result, archive: historyStore.stats() });
 });
 
+// Import an official WhatsApp Chat Export (.txt text payload) into history.db
+app.post('/archive/import-export', (req, res) => {
+  if (!historyStore) {
+    return res.status(503).json({ error: 'History archive store is unavailable' });
+  }
+  const chatId = String(req.body?.chatId || '').trim();
+  const chatName = String(req.body?.chatName || '').trim();
+  const text = String(req.body?.text || '');
+  const ownerName = String(req.body?.ownerName || sock?.user?.name || '').trim();
+  if (!text.trim()) {
+    return res.status(400).json({ error: 'text payload is required' });
+  }
+  if (!chatId && !chatName) {
+    return res.status(400).json({ error: 'chatId or chatName is required' });
+  }
+  try {
+    const result = historyStore.importChatExport({ chatId, chatName, text, ownerName });
+    res.json({ success: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // Bounded on-demand peer history backfill via Baileys sock.fetchMessageHistory()
 app.post('/archive/backfill', async (req, res) => {
   if (!historyStore) {
@@ -1629,8 +1667,19 @@ app.post('/archive/backfill', async (req, res) => {
     return res.status(404).json({ error: `Chat not found: ${chatId || chatName}` });
   }
 
-  let totalAdded = 0;
+  // First pull any newly-loaded older/newer messages for this chat from macOS
+  // WhatsApp Desktop (fast single-chat read-only delta sync, no-op elsewhere).
+  let desktopSyncedCount = 0;
+  try {
+    const delta = historyStore.syncChatFromWhatsAppDesktop({ chatId: chat.chat_id });
+    if (delta.importedMessages > 0) {
+      desktopSyncedCount = delta.importedMessages;
+    }
+  } catch {}
+
+  let totalAdded = desktopSyncedCount;
   let pagesRequested = 0;
+  let timedOut = false;
   let note = '';
   for (let i = 0; i < pages; i += 1) {
     let anchor = historyStore.getOldestAnchor(chat.chat_id);
@@ -1638,6 +1687,7 @@ app.post('/archive/backfill', async (req, res) => {
       const seed = historyStore.seedFromWhatsAppDesktop();
       if (seed.importedMessages > 0) {
         totalAdded += seed.importedMessages;
+        desktopSyncedCount += seed.importedMessages;
         anchor = historyStore.getOldestAnchor(chat.chat_id);
       }
     }
@@ -1651,18 +1701,24 @@ app.post('/archive/backfill', async (req, res) => {
       fromMe: Boolean(anchor.from_me),
       ...(chat.is_group && anchor.sender_id && anchor.sender_id !== 'me' ? { participant: anchor.sender_id } : {}),
     };
-    const waiter = waitForBackfillArrival(chat.chat_id, 10000);
+    const waiter = waitForBackfillArrival(chat.chat_id, 20000);
     try {
-      await sock.fetchMessageHistory(countPerPage, oldestKey, anchor.timestamp * 1000);
+      const reqId = await sock.fetchMessageHistory(countPerPage, oldestKey, anchor.timestamp * 1000);
       pagesRequested += 1;
+      console.log(`[bridge] on-demand backfill requested chat=${chat.chat_id} anchor=${anchor.message_id} ts=${anchor.timestamp} reqId=${reqId || 'ok'}`);
     } catch (err) {
       note = `Peer history request failed: ${err.message}`;
       break;
     }
-    const added = await waiter;
-    totalAdded += added;
-    if (added === 0) {
-      note = 'Reached oldest available history returned by primary device (or timed out waiting for peer sync).';
+    const outcome = await waiter;
+    totalAdded += outcome.inserted;
+    if (!outcome.arrived) {
+      timedOut = true;
+      note = 'Primary phone did not respond with older history within 20s. WhatsApp limits companion devices to recent synced history (~1 year) and keeps older messages only on the primary phone; scroll up in WhatsApp Desktop or import an exported WhatsApp chat (.txt/.zip) for full deep history.';
+      break;
+    }
+    if (outcome.inserted === 0) {
+      note = 'Primary device returned no older messages before the current archive boundary.';
       break;
     }
   }
@@ -1672,6 +1728,8 @@ app.post('/archive/backfill', async (req, res) => {
     chat: refreshed,
     pagesRequested,
     newlyArchivedCount: totalAdded,
+    desktopSyncedCount,
+    timedOut,
     totalArchived: refreshed.message_count || 0,
     earliestTimestamp: refreshed.earliest_message_ts || 0,
     note,

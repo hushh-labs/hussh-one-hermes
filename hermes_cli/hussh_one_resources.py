@@ -49,7 +49,7 @@ def _safe(section: str, probe: Callable[[], Any], default: Any = None) -> Any:
     """Run one probe. A failure drops its section rather than the snapshot."""
     try:
         return probe()
-    except Exception:  # noqa: BLE001 - a monitor must never be the outage
+    except Exception:
         logger.debug("resource probe failed: %s", section, exc_info=True)
         return default
 
@@ -61,7 +61,7 @@ def _round(value: Any, digits: int = 1) -> Any:
         return None
 
 
-def agent_section(config: Optional[dict] = None) -> Dict[str, Any]:
+def agent_section(config: Optional[dict] = None) -> dict[str, Any]:
     """The model answering, where it runs, and whether the gate is closed."""
     from hermes_cli.config import load_config
 
@@ -80,11 +80,11 @@ def agent_section(config: Optional[dict] = None) -> Dict[str, Any]:
     }
 
 
-def machine_section() -> Dict[str, Any]:
+def machine_section() -> dict[str, Any]:
     """Host identity, memory pressure, disk headroom and power."""
     from hermes_cli import hussh_one_host_metrics as host
 
-    out: Dict[str, Any] = {}
+    out: dict[str, Any] = {}
     hardware = _safe("hardware", host.host_hardware, {}) or {}
     for key in ("brand", "processor", "cpu_cores", "ram_total_gb"):
         if hardware.get(key) is not None:
@@ -106,7 +106,7 @@ def machine_section() -> Dict[str, Any]:
         # present=False is a real answer (a desktop), not a missing one.
         out["battery"] = battery
 
-    def _disk() -> Dict[str, Any]:
+    def _disk() -> dict[str, Any]:
         home = Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
         usage = shutil.disk_usage(home if home.exists() else Path.home())
         return {
@@ -119,7 +119,7 @@ def machine_section() -> Dict[str, Any]:
     return out
 
 
-def models_section(current_model: Optional[str] = None) -> Dict[str, Any]:
+def models_section(current_model: Optional[str] = None) -> dict[str, Any]:
     """Resident models and the headroom left for another one.
 
     ``available_gb`` comes from the same conservative source eviction uses, so
@@ -127,7 +127,7 @@ def models_section(current_model: Optional[str] = None) -> Dict[str, Any]:
     """
     from hermes_cli import hussh_one_lmstudio as lms
 
-    resident: List[dict] = _safe("resident", lms.loaded_models, []) or []
+    resident: list[dict] = _safe("resident", lms.loaded_models, []) or []
     rows = []
     total_gb = 0.0
     for entry in resident:
@@ -144,7 +144,7 @@ def models_section(current_model: Optional[str] = None) -> Dict[str, Any]:
                 ),
             }
         )
-    section: Dict[str, Any] = {"resident": rows, "resident_gb": _round(total_gb)}
+    section: dict[str, Any] = {"resident": rows, "resident_gb": _round(total_gb)}
     memory = _safe("lms_memory", lms.host_memory, {}) or {}
     if memory.get("available_gb") is not None:
         section["available_gb"] = _round(memory["available_gb"])
@@ -157,7 +157,7 @@ def jobs_section(
     executions_db: Optional[Path] = None,
     now: Optional[float] = None,
     window_hours: int = 24,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """The scheduled work: what runs next, and how the last day went.
 
     Disabled jobs are counted separately rather than dropped. The owner
@@ -169,8 +169,8 @@ def jobs_section(
     db_file = Path(executions_db) if executions_db else home / "cron" / "executions.db"
     moment = now if now is not None else time.time()
 
-    def _jobs() -> Dict[str, Any]:
-        payload = json.loads(jobs_file.read_text(encoding="utf-8"))
+    def _jobs() -> dict[str, Any]:
+        payload = json.loads(jobs_file.read_text(encoding="utf-8-sig"))
         rows = payload.get("jobs") if isinstance(payload, dict) else payload
         enabled = [j for j in (rows or []) if j.get("state") != "paused" and j.get("enabled", True)]
         disabled = len(rows or []) - len(enabled)
@@ -180,14 +180,14 @@ def jobs_section(
             if j.get("next_run_at")
         ]
         upcoming.sort()
-        out: Dict[str, Any] = {"enabled": len(enabled), "disabled": max(0, disabled)}
+        out: dict[str, Any] = {"enabled": len(enabled), "disabled": max(0, disabled)}
         if upcoming:
             out["next"] = {"at": upcoming[0][0], "name": upcoming[0][1]}
         return out
 
     section = _safe("jobs", _jobs, {}) or {}
 
-    def _recent() -> Dict[str, int]:
+    def _recent() -> dict[str, int]:
         connection = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
         try:
             cutoff = time.strftime(
@@ -219,10 +219,10 @@ def jobs_section(
 #: Hussh One, and a monitor polling every 20 seconds must not turn into a
 #: request storm; a link state does not change faster than this anyway.
 _LINK_TTL_SECONDS = 60.0
-_link_cache: Dict[str, Any] = {"at": 0.0, "value": None}
+_link_cache: dict[str, Any] = {"at": 0.0, "value": None}
 
 
-def link_section(*, ttl: float = _LINK_TTL_SECONDS, now: Optional[float] = None) -> Dict[str, Any]:
+def link_section(*, ttl: float = _LINK_TTL_SECONDS, now: Optional[float] = None) -> dict[str, Any]:
     """Whether this machine is still reaching Hussh One, and the repair if not.
 
     The identity stored on disk stays "connected" after the login behind it
@@ -235,12 +235,19 @@ def link_section(*, ttl: float = _LINK_TTL_SECONDS, now: Optional[float] = None)
     if cached is not None and moment - float(_link_cache.get("at") or 0.0) < ttl:
         return dict(cached)
 
-    def _probe() -> Dict[str, Any]:
-        from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
+    def _probe() -> dict[str, Any]:
+        from hermes_cli.hussh_one_pkm.bridge import (
+            HusshVaultBridge,
+            get_profile_bridge,
+        )
 
         bridge = get_profile_bridge()
         identity = bridge.identity_status()
-        health = bridge.session_health()
+        health = (
+            bridge.session_health(non_interactive=True)
+            if isinstance(bridge, HusshVaultBridge)
+            else bridge.session_health()
+        )
         return {
             "connected": bool(identity.get("connected")),
             "account_email": identity.get("account_email"),
@@ -279,11 +286,11 @@ def _is_local_provider(slug: str) -> bool:
     return bare in LOCAL_PROVIDERS
 
 
-def _lmstudio_detail() -> Dict[str, Dict[str, Any]]:
+def _lmstudio_detail() -> dict[str, dict[str, Any]]:
     """What LM Studio knows about each model on disk, keyed by id."""
     from hermes_cli import hussh_one_lmstudio as lms
 
-    detail: Dict[str, Dict[str, Any]] = {}
+    detail: dict[str, dict[str, Any]] = {}
     for entry in _safe("lmstudio_detail", lms.list_models, []) or []:
         identifier = str(entry.get("id") or "").strip()
         if identifier:
@@ -291,7 +298,7 @@ def _lmstudio_detail() -> Dict[str, Dict[str, Any]]:
     return detail
 
 
-def selectable_models(*, options: Optional[dict] = None) -> Dict[str, Any]:
+def selectable_models(*, options: Optional[dict] = None) -> dict[str, Any]:
     """The models a person can actually choose, and nothing else.
 
     The picker used to render the raw provider inventory, which lists every
@@ -327,8 +334,8 @@ def selectable_models(*, options: Optional[dict] = None) -> Dict[str, Any]:
     )
 
     detail = _lmstudio_detail()
-    providers: List[Dict[str, Any]] = []
-    local_bucket: Optional[Dict[str, Any]] = None
+    providers: list[dict[str, Any]] = []
+    local_bucket: Optional[dict[str, Any]] = None
     local_seen: set = set()
 
     for entry in payload.get("providers") or []:
@@ -347,14 +354,14 @@ def selectable_models(*, options: Optional[dict] = None) -> Dict[str, Any]:
         # a second time and the agent looked like it was double-counting what
         # the owner has.
         seen: set = local_seen if on_device else set()
-        models: List[Dict[str, Any]] = []
+        models: list[dict[str, Any]] = []
         for raw in entry.get("models") or []:
             model_id = raw if isinstance(raw, str) else str((raw or {}).get("id") or "")
             model_id = model_id.strip()
             if not model_id or model_id in seen:
                 continue
             seen.add(model_id)
-            row: Dict[str, Any] = {"id": model_id}
+            row: dict[str, Any] = {"id": model_id}
             caps = capabilities.get(model_id) if isinstance(capabilities, dict) else None
             if isinstance(caps, dict) and caps.get("reasoning") is not None:
                 row["supportsReasoning"] = bool(caps.get("reasoning"))
@@ -418,7 +425,7 @@ def collect_resources(
     active_agents: int = 0,
     busy: bool = False,
     version: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """One bounded snapshot of this Puppy One machine."""
     agent = _safe("agent", lambda: agent_section(config), {}) or {}
     agent["active_agents"] = max(0, int(active_agents or 0))

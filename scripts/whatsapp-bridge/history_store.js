@@ -14,12 +14,109 @@
  *     trips a circuit breaker on 408 timeout so reconnects never flap.
  */
 
+import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 const STATUS_JIDS = new Set(['status@broadcast']);
 const APPLE_CORE_DATA_EPOCH_OFFSET = 978307200;
+
+function stripBidirectionalMarks(value) {
+  return String(value || '')
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/\u202f/g, ' ');
+}
+
+function parseExportDateTime(dateStr, timeStr, dayFirst) {
+  const dParts = dateStr.split(/[\/.-]/).map(s => parseInt(s, 10));
+  if (dParts.length !== 3 || dParts.some(Number.isNaN)) return 0;
+  let [a, b, year] = dParts;
+  if (year < 100) year += year >= 70 ? 1900 : 2000;
+  let month;
+  let day;
+  if (a > 12) {
+    day = a;
+    month = b;
+  } else if (b > 12) {
+    month = a;
+    day = b;
+  } else if (dayFirst) {
+    day = a;
+    month = b;
+  } else {
+    month = a;
+    day = b;
+  }
+  const tm = timeStr.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?$/i);
+  if (!tm) return 0;
+  let hour = parseInt(tm[1], 10);
+  const minute = parseInt(tm[2], 10);
+  const second = tm[3] ? parseInt(tm[3], 10) : 0;
+  const ampm = (tm[4] || '').toLowerCase();
+  if (ampm === 'pm' && hour < 12) hour += 12;
+  if (ampm === 'am' && hour === 12) hour = 0;
+  const dt = new Date(year, month - 1, day, hour, minute, second);
+  const ms = dt.getTime();
+  return Number.isFinite(ms) && ms > 0 ? Math.floor(ms / 1000) : 0;
+}
+
+/**
+ * Parse official WhatsApp exported chat text (Android and iOS formats).
+ * Supports both `[M/D/YY, H:MM:SS AM] Sender: Body` (iOS) and
+ * `M/D/YY, H:MM AM - Sender: Body` (Android), including multi-line messages.
+ */
+export function parseWhatsAppExportText(rawText) {
+  const cleaned = stripBidirectionalMarks(rawText).replace(/\r\n?/g, '\n');
+  const lines = cleaned.split('\n');
+  const headerRe = /^(?:\[(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}),\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)\]\s*|(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}),\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?)\s*[-\u2013]\s*)(.*)$/i;
+
+  // Detect DD/MM vs MM/DD across the whole export before parsing dates
+  let sawFirstGt12 = false;
+  let sawSecondGt12 = false;
+  for (const line of lines) {
+    const m = line.match(headerRe);
+    if (!m) continue;
+    const dStr = m[1] || m[3] || '';
+    const [p1, p2] = dStr.split(/[\/.-]/).map(s => parseInt(s, 10));
+    if (p1 > 12) sawFirstGt12 = true;
+    if (p2 > 12) sawSecondGt12 = true;
+  }
+  const dayFirst = sawFirstGt12 && !sawSecondGt12;
+
+  const entries = [];
+  let current = null;
+  for (const rawLine of lines) {
+    const line = stripBidirectionalMarks(rawLine);
+    const m = line.match(headerRe);
+    if (m) {
+      if (current) entries.push(current);
+      const dateStr = m[1] || m[3];
+      const timeStr = m[2] || m[4];
+      const rest = m[5] || '';
+      const sepIdx = rest.indexOf(': ');
+      if (sepIdx <= 0) {
+        // System notice (e.g. encryption banner, member added/left)
+        current = null;
+        continue;
+      }
+      const sender = rest.slice(0, sepIdx).trim();
+      const body = rest.slice(sepIdx + 2);
+      const timestamp = parseExportDateTime(dateStr, timeStr, dayFirst);
+      if (!sender || timestamp <= 0) {
+        current = null;
+        continue;
+      }
+      current = { timestamp, sender, body };
+    } else if (current) {
+      current.body += `\n${line}`;
+    }
+  }
+  if (current) entries.push(current);
+  return entries
+    .map(e => ({ ...e, body: e.body.trim() }))
+    .filter(e => e.body && e.body !== '<Media omitted>');
+}
 
 function mapDesktopMessageType(code) {
   switch (Number(code)) {
@@ -890,6 +987,263 @@ export class WhatsAppHistoryStore {
         try { desktopDb.close(); } catch {}
       }
     }
+  }
+
+  /**
+   * Fast single-chat read-only delta sync from macOS WhatsApp Desktop's
+   * ChatStorage.sqlite. Runs cleanly even after initial bootstrap seeding so
+   * scrolling up in WhatsApp Desktop immediately surfaces older messages.
+   */
+  syncChatFromWhatsAppDesktop({ chatId, desktopDbPath = null } = {}) {
+    const targetChatId = String(chatId || '').trim();
+    if (!targetChatId || isIgnoredChatId(targetChatId)) {
+      return { available: false, importedMessages: 0 };
+    }
+    const candidate = desktopDbPath
+      || (process.platform === 'darwin' && process.env.HOME
+        ? path.join(
+            process.env.HOME,
+            'Library',
+            'Group Containers',
+            'group.net.whatsapp.WhatsApp.shared',
+            'ChatStorage.sqlite'
+          )
+        : '');
+    if (!candidate || !existsSync(candidate)) {
+      return { available: false, importedMessages: 0 };
+    }
+
+    let desktopDb = null;
+    try {
+      desktopDb = new DatabaseSync(candidate, { readOnly: true });
+      const now = Math.floor(Date.now() / 1000);
+      const sessionRow = desktopDb.prepare(
+        'SELECT Z_PK, ZCONTACTJID, ZPARTNERNAME, ZSESSIONTYPE FROM ZWACHATSESSION WHERE ZCONTACTJID = ? LIMIT 1'
+      ).get(targetChatId);
+      if (!sessionRow) {
+        return { available: true, found: false, importedMessages: 0 };
+      }
+
+      const pushNames = new Map();
+      try {
+        for (const row of desktopDb.prepare('SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZJID IS NOT NULL').all()) {
+          const jid = String(row.ZJID || '').trim();
+          const name = String(row.ZPUSHNAME || '').trim();
+          if (jid && name) pushNames.set(jid, name);
+        }
+      } catch {}
+
+      const groupMembers = new Map();
+      try {
+        for (const row of desktopDb.prepare(
+          'SELECT Z_PK, ZMEMBERJID, ZCONTACTNAME, ZFIRSTNAME FROM ZWAGROUPMEMBER WHERE ZCHATSESSION = ?'
+        ).all(Number(sessionRow.Z_PK))) {
+          const jid = String(row.ZMEMBERJID || '').trim();
+          const name = String(row.ZCONTACTNAME || row.ZFIRSTNAME || '').trim();
+          groupMembers.set(Number(row.Z_PK), { jid, name });
+        }
+      } catch {}
+
+      const rows = desktopDb.prepare(`
+        SELECT m.Z_PK, m.ZSTANZAID, m.ZISFROMME, m.ZMESSAGEDATE,
+               m.ZTEXT, m.ZPUSHNAME, m.ZFROMJID, m.ZGROUPMEMBER, m.ZMESSAGETYPE,
+               mi.ZTITLE AS media_title, mi.ZVCARDNAME AS vcard_name
+        FROM ZWAMESSAGE m
+        LEFT JOIN ZWAMEDIAITEM mi ON mi.Z_PK = m.ZMEDIAITEM
+        WHERE m.ZCHATSESSION = ?
+        ORDER BY m.ZMESSAGEDATE ASC, m.Z_PK ASC
+      `).all(Number(sessionRow.Z_PK));
+
+      let importedMessages = 0;
+      const isGroup = targetChatId.endsWith('@g.us') || Number(sessionRow.ZSESSIONTYPE) === 1;
+      const chatName = String(sessionRow.ZPARTNERNAME || '').trim();
+
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        this._stmtUpsertChat.run(targetChatId, chatName, isGroup ? 1 : 0, 0, now);
+        for (const row of rows) {
+          const mapped = mapDesktopMessageType(row.ZMESSAGETYPE);
+          const textBody = String(row.ZTEXT || '').trim();
+          const mediaTitle = String(row.media_title || '').trim();
+          const vcardName = String(row.vcard_name || '').trim();
+          let body = textBody;
+          if (!body) {
+            if (mapped.messageType === 'contact' && vcardName) {
+              body = `[contact: ${vcardName}]`;
+            } else if (mapped.messageType === 'sticker') {
+              body = '[sticker]';
+            } else if (mapped.messageType === 'location') {
+              body = '[location]';
+            } else if (mapped.hasMedia && mediaTitle) {
+              body = mediaTitle;
+            } else if (!mapped.hasMedia) {
+              continue;
+            }
+          }
+          const messageId = String(row.ZSTANZAID || '').trim() || `desktop-${row.Z_PK}`;
+          const fromMe = Number(row.ZISFROMME) === 1 ? 1 : 0;
+          const rawDate = Number(row.ZMESSAGEDATE);
+          const timestamp = Number.isFinite(rawDate) && rawDate > 0
+            ? Math.floor(rawDate + APPLE_CORE_DATA_EPOCH_OFFSET)
+            : 0;
+          if (timestamp <= 0) continue;
+          const gm = row.ZGROUPMEMBER != null ? groupMembers.get(Number(row.ZGROUPMEMBER)) : null;
+          const senderId = fromMe
+            ? 'me'
+            : String(gm?.jid || row.ZFROMJID || targetChatId).trim();
+          const senderName = fromMe
+            ? ''
+            : String(row.ZPUSHNAME || gm?.name || pushNames.get(senderId) || '').trim();
+          const res = this._stmtInsertMsg.run(
+            targetChatId,
+            messageId,
+            senderId,
+            senderName,
+            fromMe,
+            timestamp,
+            body,
+            mapped.messageType === 'other' ? 'text' : mapped.messageType,
+            mapped.hasMedia,
+            mapped.mediaType,
+            '',
+            mapped.messageType === 'document' ? mediaTitle : '',
+            '',
+            '',
+            null,
+          );
+          if (res.changes > 0) importedMessages += 1;
+        }
+        if (importedMessages > 0) {
+          this.db.prepare(`
+            UPDATE chats
+            SET
+              message_count = COALESCE((SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+              earliest_message_ts = COALESCE((SELECT MIN(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id AND m.timestamp > 0), 0),
+              last_message_ts = COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+              updated_at = ?
+            WHERE chat_id = ?
+          `).run(now, targetChatId);
+        }
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        try { this.db.exec('ROLLBACK;'); } catch {}
+        throw err;
+      }
+      return { available: true, found: true, importedMessages };
+    } catch (err) {
+      return { available: true, error: err.message, importedMessages: 0 };
+    } finally {
+      if (desktopDb) {
+        try { desktopDb.close(); } catch {}
+      }
+    }
+  }
+
+  /**
+   * Import an official WhatsApp Chat Export (.txt content) into history.db.
+   * Deduplicates both by deterministic export message ID and against already-
+   * archived Desktop/Baileys rows matching (body, timestamp within 120s).
+   */
+  importChatExport({ chatId = '', chatName = '', text = '', ownerName = '' } = {}) {
+    let chat = this.resolveChat({ chatId, chatName });
+    const now = Math.floor(Date.now() / 1000);
+    let targetChatId = chat?.chat_id || String(chatId || '').trim();
+    const resolvedName = chat?.name || String(chatName || '').trim();
+    if (!targetChatId) {
+      if (!resolvedName) {
+        throw new Error('Provide chatId or chatName to import a WhatsApp chat export.');
+      }
+      const slug = createHash('sha256').update(resolvedName.toLowerCase()).digest('hex').slice(0, 16);
+      targetChatId = `export-${slug}@g.us`;
+    }
+    const parsed = parseWhatsAppExportText(text);
+    const ownerNorm = String(ownerName || '').trim().toLowerCase();
+
+    // Load existing (timestamp, normalizedBody) index for this chat to avoid duplicating
+    // messages already synced via Desktop or Baileys under different stanza IDs.
+    const existingByBody = new Map();
+    for (const row of this.db.prepare('SELECT timestamp, body FROM messages WHERE chat_id = ?').all(targetChatId)) {
+      const key = String(row.body || '').trim();
+      if (!key) continue;
+      if (!existingByBody.has(key)) existingByBody.set(key, []);
+      existingByBody.get(key).push(Number(row.timestamp || 0));
+    }
+
+    let importedMessages = 0;
+    let skippedDuplicates = 0;
+    const seenOrdinal = new Map();
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this._stmtUpsertChat.run(
+        targetChatId,
+        resolvedName || targetChatId,
+        targetChatId.endsWith('@g.us') ? 1 : 0,
+        chat?.participant_count || 0,
+        now,
+      );
+      for (const entry of parsed) {
+        const priorTimestamps = existingByBody.get(entry.body);
+        if (priorTimestamps && priorTimestamps.some(ts => Math.abs(ts - entry.timestamp) <= 120)) {
+          skippedDuplicates += 1;
+          continue;
+        }
+        const sigBase = `${targetChatId}|${entry.timestamp}|${entry.sender}|${entry.body}`;
+        const ord = (seenOrdinal.get(sigBase) || 0) + 1;
+        seenOrdinal.set(sigBase, ord);
+        const messageId = `export-${createHash('sha256').update(`${sigBase}|${ord}`).digest('hex').slice(0, 24)}`;
+        const fromMe = ownerNorm && entry.sender.toLowerCase() === ownerNorm ? 1 : 0;
+        const senderId = fromMe ? 'me' : `export:${entry.sender}`;
+        const senderName = fromMe ? '' : entry.sender;
+        const res = this._stmtInsertMsg.run(
+          targetChatId,
+          messageId,
+          senderId,
+          senderName,
+          fromMe,
+          entry.timestamp,
+          entry.body,
+          'text',
+          0,
+          '',
+          '',
+          '',
+          '',
+          '',
+          null,
+        );
+        if (res.changes > 0) {
+          importedMessages += 1;
+          if (!existingByBody.has(entry.body)) existingByBody.set(entry.body, []);
+          existingByBody.get(entry.body).push(entry.timestamp);
+        } else {
+          skippedDuplicates += 1;
+        }
+      }
+      this.db.prepare(`
+        UPDATE chats
+        SET
+          message_count = COALESCE((SELECT COUNT(*) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+          earliest_message_ts = COALESCE((SELECT MIN(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id AND m.timestamp > 0), 0),
+          last_message_ts = COALESCE((SELECT MAX(m.timestamp) FROM messages m WHERE m.chat_id = chats.chat_id), 0),
+          updated_at = ?
+        WHERE chat_id = ?
+      `).run(now, targetChatId);
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      try { this.db.exec('ROLLBACK;'); } catch {}
+      throw err;
+    }
+
+    const updated = this.resolveChat({ chatId: targetChatId });
+    return {
+      chat: updated,
+      totalParsed: parsed.length,
+      importedMessages,
+      skippedDuplicates,
+      totalArchived: updated?.message_count || 0,
+      earliestTimestamp: updated?.earliest_message_ts || 0,
+      latestTimestamp: updated?.last_message_ts || 0,
+    };
   }
 
   stats() {

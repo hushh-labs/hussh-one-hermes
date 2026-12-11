@@ -247,3 +247,77 @@ def test_desktop_seed_populates_archive_and_anchors_idempotently(tmp_path):
     assert payload["hits"][0]["sender_name"] == "Aarav"
     assert payload["missing"]["available"] is False
     assert payload["stats"]["desktopSeedCompleted"] is True
+
+
+def test_read_history_flags_pre_archive_gap_and_backfill_timeout(tmp_path, monkeypatch):
+    db_path = tmp_path / "whatsapp" / "history.db"
+    _seed_archive_db(db_path)
+    # Seed a legacy 2019 group whose archive only begins in 2025
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT INTO chats VALUES (?, ?, 1, 12, 1796857995, 1740542665, 1, 1796857995)",
+        ("919819142552-1550226736@g.us", "#Muzikgasm"),
+    )
+    conn.execute(
+        "INSERT INTO messages(chat_id, message_id, sender_id, sender_name, from_me, timestamp, body, message_type, has_media, media_type, media_mime, media_file_name, quoted_message_id, quoted_text, raw_media_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("919819142552-1550226736@g.us", "m2025", "me", "", 1, 1740542665, "https://youtu.be/kzQTc0-iBX8", "text", 0, "", "", "", "", "", None),
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("HERMES_WHATSAPP_HISTORY_DB", str(db_path))
+
+    monkeypatch.setattr(
+        archive,
+        "_bridge_request",
+        lambda method, path, **_kwargs: (
+            True,
+            {
+                "pagesRequested": 1,
+                "newlyArchivedCount": 0,
+                "desktopSyncedCount": 0,
+                "timedOut": True,
+                "note": "Primary phone did not respond with older history within 20s.",
+            },
+        ),
+    )
+
+    res = archive.read_history(chat_name="#Muzikgasm", backfill_pages=1)
+    assert res["success"] is True
+    assert res["chat"]["group_created_timestamp"] == 1550226736
+    assert res["chat"]["group_created_utc"].startswith("2019-02-15")
+    assert res["backfill"]["timed_out"] is True
+    assert "DO NOT claim" in res["history_boundary_notice"]
+    assert "2019-02-15" in res["history_boundary_notice"]
+
+
+def test_read_history_imports_zip_export_through_bridge(tmp_path, monkeypatch):
+    import zipfile
+
+    db_path = tmp_path / "whatsapp" / "history.db"
+    _seed_archive_db(db_path)
+    monkeypatch.setenv("HERMES_WHATSAPP_HISTORY_DB", str(db_path))
+
+    zip_path = tmp_path / "WhatsApp Chat - #Muzikgasm.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("_chat.txt", "[2/16/19, 9:15:00 PM] Aarav: https://youtu.be/old2019\n")
+
+    captured: dict[str, object] = {}
+
+    def _fake_bridge(method: str, path: str, **kwargs):
+        captured["method"] = method
+        captured["path"] = path
+        captured["body"] = kwargs.get("body")
+        return True, {
+            "importedMessages": 1,
+            "skippedDuplicates": 0,
+            "totalParsed": 1,
+            "chat": {"chat_id": "120363999@g.us"},
+        }
+
+    monkeypatch.setattr(archive, "_bridge_request", _fake_bridge)
+    res = archive.read_history(chat_name="muzikgasm", import_export_path=str(zip_path))
+    assert res["success"] is True
+    assert captured["method"] == "POST"
+    assert captured["path"] == "/archive/import-export"
+    assert "https://youtu.be/old2019" in str(captured["body"]["text"])
+    assert res["export_import"]["imported_messages"] == 1

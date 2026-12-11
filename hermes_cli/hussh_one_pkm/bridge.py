@@ -32,7 +32,7 @@ from .crypto import (
     wrap_local_vault_key,
     write_envelope,
 )
-from .keychain import MacOSKeychain
+from .keychain import KeychainInteractionRequiredError, MacOSKeychain
 from .replica import EncryptedPkmReplica
 
 
@@ -54,7 +54,7 @@ def _configured_lock_with_workstation() -> bool:
                 default=False,
             )
         )
-    except Exception:  # noqa: BLE001 - an unreadable config must not lock the vault
+    except Exception:
         return False
 
 
@@ -171,6 +171,15 @@ class HusshVaultBridge:
     def _account(self, kind: str) -> str:
         return f"{self.identity.profile_id}:{kind}"
 
+    def _read_keychain(
+        self, account: str, *, non_interactive: bool = False
+    ) -> bytes | None:
+        if non_interactive:
+            getter = getattr(self.keychain, "get_non_interactive", None)
+            if callable(getter):
+                return getter(account)
+        return self.keychain.get(account)
+
     def identity_status(self) -> dict[str, Any]:
         state = self.identity.read_state()
         authorization = self.identity.authorization_status()
@@ -259,7 +268,7 @@ class HusshVaultBridge:
             "environment": str(result.get("environment") or target_environment or ""),
         }
 
-    def session_health(self) -> dict[str, Any]:
+    def session_health(self, *, non_interactive: bool = False) -> dict[str, Any]:
         """Whether this device's login still reaches Hussh One, and what to do.
 
         ``identity_status`` answers "is an enrollment stored here", which stays
@@ -268,11 +277,20 @@ class HusshVaultBridge:
         presence heartbeat silently, so the device reads as gone in One while
         everything on the machine looks healthy.
         """
-        session = self.identity.session_state()
+        session = (
+            self.identity.session_state(non_interactive=True)
+            if non_interactive
+            and getattr(self.identity.session_state, "__func__", None)
+            is HusshIdentityClient.session_state
+            else self.identity.session_state()
+        )
         remedies = {
             "not_connected": "/hussh-one connect",
             "expired": "/hussh-one reconnect",
             "revoked": "/hussh-one connect",
+            "keychain_approval_required": (
+                "Approve macOS Keychain access (Always Allow) via /hussh-one status"
+            ),
             "indeterminate": "",
             "ok": "",
         }
@@ -425,7 +443,7 @@ class HusshVaultBridge:
         return {
             "connected": state is not None,
             "enrolled": self.envelope_path.exists(),
-            "unlocked": self._active_vault_key() is not None,
+            "unlocked": self._active_vault_key(non_interactive=True) is not None,
             "profile_locked": self._profile_is_locked(),
             "device_id": state.device_id if state else None,
             "profile_id": self.identity.profile_id,
@@ -442,16 +460,23 @@ class HusshVaultBridge:
             "seal_state": self._seal_state or "active",
         }
 
-    def vault_preflight(self) -> dict[str, Any]:
+    def vault_preflight(self, *, non_interactive: bool = False) -> dict[str, Any]:
         """Return whether the authenticated Hussh account already has a vault."""
         state = self.identity.read_state()
         if state is None:
             raise VaultCryptoError("Connect this Hermes profile to Hussh One first.")
         if not state.account_email:
             raise VaultCryptoError("Reconnect Hussh One to verify this account before vault setup.")
+        headers = (
+            self.identity.auth_headers(non_interactive=True)
+            if non_interactive
+            and getattr(self.identity.auth_headers, "__func__", None)
+            is HusshIdentityClient.auth_headers
+            else self.identity.auth_headers()
+        )
         response = self.http.post(
             f"{state.api_base}/db/vault/check",
-            headers=self.identity.auth_headers(),
+            headers=headers,
             json={"userId": state.user_id},
         )
         response.raise_for_status()
@@ -670,7 +695,7 @@ class HusshVaultBridge:
         if not self.lock_state_path.exists():
             return True
         try:
-            payload = json.loads(self.lock_state_path.read_text(encoding="utf-8"))
+            payload = json.loads(self.lock_state_path.read_text(encoding="utf-8-sig"))
             return payload.get("locked") is not False
         except Exception:
             return True
@@ -722,7 +747,7 @@ class HusshVaultBridge:
                 try:
                     from .pkm import PkmClient
 
-                    PkmClient(self).sync_encrypted_replica()
+                    PkmClient(self).sync_encrypted_replica(non_interactive=True)
                     self._device_sync_status = "current"
                     self._last_device_sync_at_ms = int(time.time() * 1000)
                 except Exception:
@@ -757,7 +782,7 @@ class HusshVaultBridge:
         ):
             return False
 
-    def _active_vault_key(self) -> bytes | None:
+    def _active_vault_key(self, *, non_interactive: bool = False) -> bytes | None:
         with self._lock:
             if self.lock_with_workstation and self._macos_console_locked():
                 self._clear_vault_key_locked()
@@ -772,7 +797,7 @@ class HusshVaultBridge:
                 return None
             if self._vault_key is None:
                 try:
-                    self._restore_vault_key_locked()
+                    self._restore_vault_key_locked(non_interactive=non_interactive)
                 except Exception:
                     return None
             if self._vault_key is None:
@@ -780,11 +805,13 @@ class HusshVaultBridge:
             self._last_activity = time.monotonic()
             return bytes(self._vault_key)
 
-    def _restore_vault_key_locked(self) -> None:
+    def _restore_vault_key_locked(self, *, non_interactive: bool = False) -> None:
         state = self.identity.read_state()
         if state is None or not self.envelope_path.exists():
             raise VaultCryptoError("Complete Hussh One vault enrollment first.")
-        wrapping_key = self.keychain.get(self._account("device-wrapping-key"))
+        wrapping_key = self._read_keychain(
+            self._account("device-wrapping-key"), non_interactive=non_interactive
+        )
         if wrapping_key is None:
             raise VaultCryptoError("The device wrapping key is unavailable.")
         envelope = read_envelope(self.envelope_path)
@@ -905,7 +932,7 @@ class HusshVaultBridge:
                 raise VaultCryptoError("The Hussh One vault locked during Source Library upgrade.")
             self._source_library_custody_phase = 2
 
-    def acquire_vault_owner_token(self) -> str:
+    def acquire_vault_owner_token(self, *, non_interactive: bool = False) -> str:
         state = self.identity.read_state()
         if state is None:
             raise VaultCryptoError("Connect this Hermes profile to Hussh One first.")
@@ -916,7 +943,18 @@ class HusshVaultBridge:
             ):
                 return bytes(self._owner_token).decode("utf-8")
         try:
-            identity_headers = self.identity.auth_headers()
+            identity_headers = (
+                self.identity.auth_headers(non_interactive=True)
+                if non_interactive
+                and getattr(self.identity.auth_headers, "__func__", None)
+                is HusshIdentityClient.auth_headers
+                else self.identity.auth_headers()
+            )
+        except KeychainInteractionRequiredError:
+            if non_interactive:
+                raise
+            self.lock()
+            raise
         except Exception:
             self.lock()
             raise
@@ -926,7 +964,15 @@ class HusshVaultBridge:
         )
         challenge_response.raise_for_status()
         challenge = challenge_response.json()
-        signature = self.identity.sign(str(challenge["signing_payload"]))
+        signature = (
+            self.identity.sign(
+                str(challenge["signing_payload"]), non_interactive=True
+            )
+            if non_interactive
+            and getattr(self.identity.sign, "__func__", None)
+            is HusshIdentityClient.sign
+            else self.identity.sign(str(challenge["signing_payload"]))
+        )
         response = self.http.post(
             f"{state.api_base}/api/consent/vault-owner-token/device",
             headers={

@@ -25,7 +25,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from .keychain import MacOSKeychain
+from .keychain import KeychainInteractionRequiredError, MacOSKeychain
 
 UAT_API_BASE = "https://api.uat.hushh.ai"
 UAT_WEB_BASE = "https://uat.one.hushh.ai"
@@ -89,7 +89,7 @@ def default_environment() -> str:
         from hermes_cli.config import cfg_get, load_config_readonly
 
         value = cfg_get(load_config_readonly(), "hussh_one", "environment")
-    except Exception:  # noqa: BLE001 - an unreadable config falls back to UAT
+    except Exception:
         return DEFAULT_ENVIRONMENT
     name = str(value or "").strip()
     return name or DEFAULT_ENVIRONMENT
@@ -182,7 +182,7 @@ class HusshIdentityClient:
         if not self.identity_path.exists():
             return None
         try:
-            payload = json.loads(self.identity_path.read_text(encoding="utf-8"))
+            payload = json.loads(self.identity_path.read_text(encoding="utf-8-sig"))
             state = IdentityState(
                 user_id=str(payload["user_id"]),
                 device_id=str(payload["device_id"]),
@@ -202,9 +202,36 @@ class HusshIdentityClient:
             )
         return state
 
-    def _device_private_key(self) -> ec.EllipticCurvePrivateKey:
-        encoded = self.keychain.get(self._account("device-signing-key"))
+    def _read_keychain(
+        self, account: str, *, non_interactive: bool = False
+    ) -> bytes | None:
+        if non_interactive:
+            getter = getattr(self.keychain, "get_non_interactive", None)
+            if callable(getter):
+                return getter(account)
+        return self.keychain.get(account)
+
+    def _write_keychain(
+        self, account: str, secret: bytes, *, non_interactive: bool = False
+    ) -> None:
+        if non_interactive:
+            setter = getattr(self.keychain, "set_non_interactive", None)
+            if callable(setter):
+                setter(account, secret)
+                return
+        self.keychain.set(account, secret)
+
+    def _device_private_key(
+        self, *, non_interactive: bool = False
+    ) -> ec.EllipticCurvePrivateKey:
+        encoded = self._read_keychain(
+            self._account("device-signing-key"), non_interactive=non_interactive
+        )
         if encoded is None:
+            if non_interactive:
+                raise KeychainInteractionRequiredError(
+                    "The trusted-device signing key is not available non-interactively."
+                )
             private_key = ec.generate_private_key(ec.SECP256R1())
             encoded = private_key.private_bytes(
                 serialization.Encoding.DER,
@@ -553,7 +580,7 @@ class HusshIdentityClient:
                 completion_event.set()
             server.server_close()
 
-    def id_token(self) -> str:
+    def id_token(self, *, non_interactive: bool = False) -> str:
         state = self.read_state()
         if state is not None and not state.account_email:
             raise HusshIdentityError(
@@ -561,7 +588,9 @@ class HusshIdentityClient:
             )
         if self._id_token and time.time() < self._id_token_expires_at:
             return self._id_token
-        refresh_token = self.keychain.get(self._account("firebase-refresh-token"))
+        refresh_token = self._read_keychain(
+            self._account("firebase-refresh-token"), non_interactive=non_interactive
+        )
         if refresh_token is None:
             raise HusshIdentityError("Connect this Hermes profile to Hussh One first.")
         response = self.http.post(
@@ -583,11 +612,21 @@ class HusshIdentityClient:
         self._id_token_expires_at = (
             time.time() + int(payload.get("expires_in") or 3600) - 60
         )
+        # Firebase always echoes refresh_token even when it did not rotate.
+        # Skip unchanged Keychain writes so every refresh does not mutate the
+        # item or trigger a second macOS Keychain authorization prompt.
         rotated = str(payload.get("refresh_token") or "")
-        if rotated:
-            self.keychain.set(
-                self._account("firebase-refresh-token"), rotated.encode("utf-8")
-            )
+        rotated_bytes = rotated.encode("utf-8") if rotated else b""
+        if rotated_bytes and rotated_bytes != refresh_token:
+            try:
+                self._write_keychain(
+                    self._account("firebase-refresh-token"),
+                    rotated_bytes,
+                    non_interactive=non_interactive,
+                )
+            except KeychainInteractionRequiredError:
+                if not non_interactive:
+                    raise
         if state is None:
             self.lock_identity()
             raise HusshIdentityError("The local Hussh identity state is unavailable.")
@@ -624,15 +663,16 @@ class HusshIdentityClient:
             raise HusshIdentityError("This Hussh trusted device was revoked.")
         return self._id_token
 
-    def session_state(self) -> str:
+    def session_state(self, *, non_interactive: bool = False) -> str:
         """Classify this device's login: the question a status read must answer.
 
         Returns ``not_connected`` | ``ok`` | ``expired`` | ``revoked`` |
-        ``indeterminate``. ``identity_status`` reports the stored identity, so
-        a device whose refresh token died still reads there as "connected" --
-        true of the enrollment and useless as an answer to "is my agent
-        reaching Hussh One right now?". A stale login stops the presence
-        heartbeat silently, which is what makes a live machine read as gone.
+        ``keychain_approval_required`` | ``indeterminate``. ``identity_status``
+        reports the stored identity, so a device whose refresh token died still
+        reads there as "connected" -- true of the enrollment and useless as an
+        answer to "is my agent reaching Hussh One right now?". A stale login
+        stops the presence heartbeat silently, which is what makes a live
+        machine read as gone.
 
         Never raises. ``revoked`` comes from the token path's own device check,
         which seals; every other failure is reported, not acted on.
@@ -640,9 +680,18 @@ class HusshIdentityClient:
         if self.read_state() is None:
             return "not_connected"
         try:
-            self.id_token()
+            if (
+                non_interactive
+                and getattr(self.id_token, "__func__", None)
+                is HusshIdentityClient.id_token
+            ):
+                self.id_token(non_interactive=True)
+            else:
+                self.id_token()
         except HusshSessionExpiredError:
             return "expired"
+        except KeychainInteractionRequiredError:
+            return "keychain_approval_required"
         except HusshIdentityError as exc:
             return "revoked" if "revoked" in str(exc).lower() else "indeterminate"
         except Exception:
@@ -669,14 +718,21 @@ class HusshIdentityClient:
                 pass
         self.disconnect(remove_device_key=True)
 
-    def auth_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.id_token()}"}
+    def auth_headers(self, *, non_interactive: bool = False) -> dict[str, str]:
+        token = (
+            self.id_token(non_interactive=True)
+            if non_interactive
+            and getattr(self.id_token, "__func__", None)
+            is HusshIdentityClient.id_token
+            else self.id_token()
+        )
+        return {"Authorization": f"Bearer {token}"}
 
-    def device_status(self) -> str:
+    def device_status(self, *, non_interactive: bool = True) -> str:
         """Compatibility status view; an unavailable control plane never implies revocation."""
-        return str(self.device_control_status()["status"])
+        return str(self.device_control_status(non_interactive=non_interactive)["status"])
 
-    def device_control_status(self) -> dict[str, Any]:
+    def device_control_status(self, *, non_interactive: bool = True) -> dict[str, Any]:
         """Read this device's own trust status from Hussh One.
 
         Returns a status of ``active`` | ``revoked`` | ``unknown_device`` |
@@ -684,6 +740,10 @@ class HusshIdentityClient:
         ``revoked``, so every ambiguous outcome -- 503, timeout, transport
         error, unparseable body -- must be indistinguishable from "don't act".
         Fail-closed here means failing to NOT sealing.
+
+        Defaults to ``non_interactive=True`` because every caller is a
+        background polling loop; an unapproved macOS Keychain ACL fails closed
+        as ``indeterminate`` instead of repeatedly popping an OS password modal.
 
         The endpoint is Firebase-authed rather than device-token-authed on
         purpose: a revoked device keeps its user-level Firebase session, so a
@@ -693,9 +753,16 @@ class HusshIdentityClient:
         if state is None:
             return {"status": "indeterminate"}
         try:
+            headers = (
+                self.auth_headers(non_interactive=True)
+                if non_interactive
+                and getattr(self.auth_headers, "__func__", None)
+                is HusshIdentityClient.auth_headers
+                else self.auth_headers()
+            )
             response = self.http.get(
                 f"{state.api_base}/api/account/trusted-devices/{state.device_id}/status",
-                headers=self.auth_headers(),
+                headers=headers,
             )
         except Exception:
             return {"status": "indeterminate"}
@@ -788,8 +855,15 @@ class HusshIdentityClient:
             return False
         return 200 <= int(getattr(response, "status_code", 0)) < 300
 
-    def sign(self, payload: str) -> str:
-        signature = self._device_private_key().sign(
+    def sign(self, payload: str, *, non_interactive: bool = False) -> str:
+        private_key = (
+            self._device_private_key(non_interactive=True)
+            if non_interactive
+            and getattr(self._device_private_key, "__func__", None)
+            is HusshIdentityClient._device_private_key
+            else self._device_private_key()
+        )
+        signature = private_key.sign(
             payload.encode("utf-8"), ec.ECDSA(hashes.SHA256())
         )
         return base64.b64encode(signature).decode("ascii")
@@ -820,7 +894,7 @@ def _authorization_failure_message(error: object) -> str:
 class _LoopbackHandler(BaseHTTPRequestHandler):
     server: ThreadingHTTPServer
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         parsed = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(parsed.query)
         state = (query.get("state") or [""])[0]
@@ -873,7 +947,6 @@ class _LoopbackHandler(BaseHTTPRequestHandler):
     def log_message(self, format: str, *args: Any) -> None:
         # Callback URLs carry one-time authorization codes. Never log them.
         del format, args
-        return
 
 
 def _vault_handoff_aad(

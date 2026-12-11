@@ -11,18 +11,37 @@ decision is mediated by macOS's hardware-backed security subsystem.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import sys
-from ctypes import POINTER, byref, c_char_p, c_uint32, c_void_p
+import threading
+from collections.abc import Iterator
+from ctypes import POINTER, byref, c_bool, c_char_p, c_uint32, c_void_p
 
 
 class KeychainError(RuntimeError):
     pass
 
 
+class KeychainInteractionRequiredError(KeychainError):
+    """Raised when Keychain access requires interactive macOS user approval."""
+
+
+# SecKeychainSetUserInteractionAllowed is process-global in Security.framework;
+# serialize legacy SecKeychain calls so background non-interactive probes never
+# suppress or race with an explicit interactive Keychain operation.
+_KEYCHAIN_INTERACTION_LOCK = threading.RLock()
+
+
 class MacOSKeychain:
     _SUCCESS = 0
     _NOT_FOUND = -25300
+    _AUTH_FAILED = -25293
+    _INTERACTION_NOT_ALLOWED = -25308
+    _USER_CANCELED = -128
+    _INTERACTION_STATUSES = frozenset(
+        {_AUTH_FAILED, _INTERACTION_NOT_ALLOWED, _USER_CANCELED}
+    )
     _CF_STRING_ENCODING_UTF8 = 0x08000100
     _USER_PRESENCE = 1
 
@@ -74,6 +93,12 @@ class MacOSKeychain:
         self._security.SecKeychainItemDelete.restype = ctypes.c_int32
         self._security.SecKeychainItemFreeContent.argtypes = [c_void_p, c_void_p]
         self._security.SecKeychainItemFreeContent.restype = ctypes.c_int32
+        self._security.SecKeychainGetUserInteractionAllowed.argtypes = [
+            POINTER(c_bool),
+        ]
+        self._security.SecKeychainGetUserInteractionAllowed.restype = ctypes.c_int32
+        self._security.SecKeychainSetUserInteractionAllowed.argtypes = [c_bool]
+        self._security.SecKeychainSetUserInteractionAllowed.restype = ctypes.c_int32
         self._security.SecAccessControlCreateWithFlags.argtypes = [
             c_void_p,
             c_void_p,
@@ -130,7 +155,30 @@ class MacOSKeychain:
     def _buffer(value: bytes) -> ctypes.Array:
         return ctypes.create_string_buffer(value, len(value))
 
-    def _find(self, account: str) -> tuple[int, bytes | None, c_void_p]:
+    @contextlib.contextmanager
+    def _interaction_scope(self, *, non_interactive: bool) -> Iterator[None]:
+        with _KEYCHAIN_INTERACTION_LOCK:
+            if not non_interactive:
+                yield
+                return
+            previous = c_bool(True)
+            get_status = self._security.SecKeychainGetUserInteractionAllowed(
+                byref(previous)
+            )
+            set_status = self._security.SecKeychainSetUserInteractionAllowed(
+                c_bool(False)
+            )
+            if set_status != self._SUCCESS:
+                raise KeychainInteractionRequiredError(
+                    f"Could not disable Keychain interaction (OSStatus {set_status})."
+                )
+            try:
+                yield
+            finally:
+                restore = previous if get_status == self._SUCCESS else c_bool(True)
+                self._security.SecKeychainSetUserInteractionAllowed(restore)
+
+    def _find_in_scope(self, account: str) -> tuple[int, bytes | None, c_void_p]:
         account_bytes = account.encode("utf-8")
         service_buffer = self._buffer(self._service)
         account_buffer = self._buffer(account_bytes)
@@ -153,65 +201,111 @@ class MacOSKeychain:
             return status, secret, item
         return status, None, item
 
-    def get(self, account: str) -> bytes | None:
-        status, secret, item = self._find(account)
+    def _find(
+        self, account: str, *, non_interactive: bool = False
+    ) -> tuple[int, bytes | None, c_void_p]:
+        with self._interaction_scope(non_interactive=non_interactive):
+            return self._find_in_scope(account)
+
+    def get(self, account: str, *, non_interactive: bool = False) -> bytes | None:
+        status, secret, item = self._find(account, non_interactive=non_interactive)
         if item:
             self._core.CFRelease(item)
         if status == self._NOT_FOUND:
             return None
+        if status in self._INTERACTION_STATUSES:
+            raise KeychainInteractionRequiredError(
+                f"Keychain read requires macOS approval (OSStatus {status})."
+            )
         if status != self._SUCCESS:
             raise KeychainError(f"Keychain read failed with OSStatus {status}.")
         return secret
 
-    def set(self, account: str, secret: bytes) -> None:
-        status, _existing, item = self._find(account)
-        secret_buffer = self._buffer(secret)
-        if status == self._SUCCESS:
-            try:
-                update_status = self._security.SecKeychainItemModifyAttributesAndData(
-                    item, None, len(secret), secret_buffer
-                )
-            finally:
-                if item:
-                    self._core.CFRelease(item)
-            if update_status != self._SUCCESS:
-                raise KeychainError(
-                    f"Keychain update failed with OSStatus {update_status}."
-                )
-            return
-        if status != self._NOT_FOUND:
-            raise KeychainError(f"Keychain lookup failed with OSStatus {status}.")
+    def get_non_interactive(self, account: str) -> bytes | None:
+        """Fail closed without showing a macOS dialog if ACL approval is missing."""
+        return self.get(account, non_interactive=True)
 
-        account_bytes = account.encode("utf-8")
-        service_buffer = self._buffer(self._service)
-        account_buffer = self._buffer(account_bytes)
-        add_status = self._security.SecKeychainAddGenericPassword(
-            None,
-            len(self._service),
-            service_buffer,
-            len(account_bytes),
-            account_buffer,
-            len(secret),
-            secret_buffer,
-            None,
-        )
-        if add_status != self._SUCCESS:
-            raise KeychainError(f"Keychain write failed with OSStatus {add_status}.")
+    def set(
+        self, account: str, secret: bytes, *, non_interactive: bool = False
+    ) -> None:
+        with self._interaction_scope(non_interactive=non_interactive):
+            status, _existing, item = self._find_in_scope(account)
+            secret_buffer = self._buffer(secret)
+            if status == self._SUCCESS:
+                try:
+                    update_status = (
+                        self._security.SecKeychainItemModifyAttributesAndData(
+                            item, None, len(secret), secret_buffer
+                        )
+                    )
+                finally:
+                    if item:
+                        self._core.CFRelease(item)
+                if update_status in self._INTERACTION_STATUSES:
+                    raise KeychainInteractionRequiredError(
+                        f"Keychain update requires macOS approval (OSStatus {update_status})."
+                    )
+                if update_status != self._SUCCESS:
+                    raise KeychainError(
+                        f"Keychain update failed with OSStatus {update_status}."
+                    )
+                return
+            if item:
+                self._core.CFRelease(item)
+            if status in self._INTERACTION_STATUSES:
+                raise KeychainInteractionRequiredError(
+                    f"Keychain lookup requires macOS approval (OSStatus {status})."
+                )
+            if status != self._NOT_FOUND:
+                raise KeychainError(
+                    f"Keychain lookup failed with OSStatus {status}."
+                )
+
+            account_bytes = account.encode("utf-8")
+            service_buffer = self._buffer(self._service)
+            account_buffer = self._buffer(account_bytes)
+            add_status = self._security.SecKeychainAddGenericPassword(
+                None,
+                len(self._service),
+                service_buffer,
+                len(account_bytes),
+                account_buffer,
+                len(secret),
+                secret_buffer,
+                None,
+            )
+            if add_status in self._INTERACTION_STATUSES:
+                raise KeychainInteractionRequiredError(
+                    f"Keychain write requires macOS approval (OSStatus {add_status})."
+                )
+            if add_status != self._SUCCESS:
+                raise KeychainError(
+                    f"Keychain write failed with OSStatus {add_status}."
+                )
+
+    def set_non_interactive(self, account: str, secret: bytes) -> None:
+        """Fail closed without showing a macOS dialog if ACL approval is missing."""
+        self.set(account, secret, non_interactive=True)
 
     def delete(self, account: str) -> None:
-        status, _secret, item = self._find(account)
-        if status == self._NOT_FOUND:
-            return
-        if status != self._SUCCESS or not item:
-            raise KeychainError(f"Keychain lookup failed with OSStatus {status}.")
-        try:
-            delete_status = self._security.SecKeychainItemDelete(item)
-        finally:
-            self._core.CFRelease(item)
-        if delete_status != self._SUCCESS:
-            raise KeychainError(
-                f"Keychain delete failed with OSStatus {delete_status}."
-            )
+        with self._interaction_scope(non_interactive=False):
+            status, _secret, item = self._find_in_scope(account)
+            if status == self._NOT_FOUND:
+                if item:
+                    self._core.CFRelease(item)
+                return
+            if status != self._SUCCESS or not item:
+                if item:
+                    self._core.CFRelease(item)
+                raise KeychainError(f"Keychain lookup failed with OSStatus {status}.")
+            try:
+                delete_status = self._security.SecKeychainItemDelete(item)
+            finally:
+                self._core.CFRelease(item)
+            if delete_status != self._SUCCESS:
+                raise KeychainError(
+                    f"Keychain delete failed with OSStatus {delete_status}."
+                )
 
     def _cf_string(self, value: str) -> c_void_p:
         encoded = value.encode("utf-8")

@@ -25,11 +25,11 @@ logger = logging.getLogger(__name__)
 TOOLSET_NAME = "hussh_whatsapp_archive"
 
 
-def _json_out(payload: Dict[str, Any]) -> str:
+def _json_out(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False)
 
 
-def _handle_list_chats(args: Dict[str, Any], **kwargs: Any) -> str:
+def _handle_list_chats(args: dict[str, Any], **kwargs: Any) -> str:
     try:
         res = archive.list_chats(
             query=str(args.get("query") or ""),
@@ -43,7 +43,7 @@ def _handle_list_chats(args: Dict[str, Any], **kwargs: Any) -> str:
     return _json_out(res)
 
 
-def _handle_read_history(args: Dict[str, Any], **kwargs: Any) -> str:
+def _handle_read_history(args: dict[str, Any], **kwargs: Any) -> str:
     try:
         res = archive.read_history(
             chat_id=str(args.get("chat_id") or ""),
@@ -52,6 +52,7 @@ def _handle_read_history(args: Dict[str, Any], **kwargs: Any) -> str:
             after_ts=args.get("after_ts"),
             limit=int(args.get("limit") or 50),
             backfill_pages=int(args.get("backfill_pages") or 0),
+            import_export_path=str(args.get("import_export_path") or ""),
         )
     except archive.OwnerPlaneOnlyError as exc:
         res = {"success": False, "error": str(exc)}
@@ -60,7 +61,7 @@ def _handle_read_history(args: Dict[str, Any], **kwargs: Any) -> str:
     return _json_out(res)
 
 
-def _handle_search_messages(args: Dict[str, Any], **kwargs: Any) -> str:
+def _handle_search_messages(args: dict[str, Any], **kwargs: Any) -> str:
     try:
         res = archive.search_messages(
             query=str(args.get("query") or ""),
@@ -75,7 +76,7 @@ def _handle_search_messages(args: Dict[str, Any], **kwargs: Any) -> str:
     return _json_out(res)
 
 
-def _handle_fetch_media(args: Dict[str, Any], **kwargs: Any) -> str:
+def _handle_fetch_media(args: dict[str, Any], **kwargs: Any) -> str:
     try:
         res = archive.fetch_media(
             chat_id=str(args.get("chat_id") or ""),
@@ -121,6 +122,7 @@ _READ_HISTORY_SCHEMA = {
             "after_ts": {"type": "integer", "description": "Optional lower bound: return messages strictly after this Unix timestamp (seconds)."},
             "limit": {"type": "integer", "description": "Messages per page (1-100, default 50)."},
             "backfill_pages": {"type": "integer", "description": "Optional number of older history pages (0-5) to request on demand from the primary phone before reading."},
+            "import_export_path": {"type": "string", "description": "Optional local path to an official WhatsApp Chat Export (.txt or .zip) to merge full deep history (e.g. pre-1-year messages) into the local archive before reading."},
         },
         "required": [],
     },
@@ -179,5 +181,5 @@ def register(ctx) -> None:
                 check_fn=archive.whatsapp_archive_available,
                 description=desc,
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.warning("Failed to register %s: %s", name, exc)

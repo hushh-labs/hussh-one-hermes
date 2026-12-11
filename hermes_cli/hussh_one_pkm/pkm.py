@@ -313,10 +313,16 @@ class PkmClient:
         self.bridge.replica.store_snapshot(domain, snapshot)
         return snapshot
 
-    def sync_encrypted_replica(self) -> dict[str, Any]:
+    def sync_encrypted_replica(self, *, non_interactive: bool = False) -> dict[str, Any]:
         """Apply metadata events by fetching only current encrypted snapshots."""
         state = self._state()
-        owner_token = self.bridge.acquire_vault_owner_token()
+        owner_token = (
+            self.bridge.acquire_vault_owner_token(non_interactive=True)
+            if non_interactive
+            and getattr(self.bridge.acquire_vault_owner_token, "__func__", None)
+            is HusshVaultBridge.acquire_vault_owner_token
+            else self.bridge.acquire_vault_owner_token()
+        )
         applied = 0
         while True:
             response = self.bridge.http.get(
