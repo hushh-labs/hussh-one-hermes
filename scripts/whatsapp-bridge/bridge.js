@@ -598,12 +598,11 @@ async function startSocket() {
     })
   );
 
+  // Keep browser[0] outside Baileys' PLATFORM_MAP ('Mac OS'/'Windows') so WebSubPlatform
+  // stays WEB_BROWSER (DARWIN/WIN32 triggers immediate 428 from WhatsApp Web servers),
+  // while browser[1] === 'Desktop' still sets DeviceProps.platformType = DESKTOP.
   const browserProfile = enableBootstrapSync
-    ? (process.platform === 'darwin'
-      ? ['Mac OS', 'Desktop', '14.4.1']
-      : process.platform === 'win32'
-        ? ['Windows', 'Desktop', '10.0']
-        : ['Hermes Agent', 'Chrome', '120.0'])
+    ? ['Hermes Desktop', 'Desktop', '14.4.1']
     : ['Hermes Agent', 'Chrome', '120.0'];
 
   sock = makeWASocket({
