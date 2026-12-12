@@ -18,7 +18,7 @@ if __name__ == "__main__":
         description="Run Puppy One's inference-only device relay"
     )
     parser.add_argument(
-        "--direct", action="store_true", help="connect to this owner's BYOC pod"
+        "--direct", action="store_true", help="connect to this owner's private pod"
     )
     parser.add_argument(
         "--wait-for-activation", action="store_true",

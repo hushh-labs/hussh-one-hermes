@@ -305,11 +305,19 @@ def test_endpoint_pin_refuses_same_version_repoint(tmp_path: Path):
 
 
 @pytest.mark.parametrize("refusal", [None, "PUPPY_OWNER_APPROVAL_REQUIRED", "unknown", "hub_timeout", "pod_timeout"])
-def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, refusal, caplog):
+@pytest.mark.parametrize("sandbox", [False, True])
+def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, refusal, caplog, sandbox):
     import logging
 
     caplog.set_level(logging.INFO, logger="gateway.puppy_direct_pod")
     binding = _binding()
+    endpoint = _endpoint()
+    prefix = "/u/owner-1" if sandbox else ""
+    if sandbox:
+        endpoint.pop("signature")
+        endpoint["url"] += prefix
+        endpoint["signature"] = _signature(endpoint)
+        binding.update(deployment_target="ace", platform="macos", url=endpoint["url"])
     payload = json.dumps(
         {
             "challenge_id": "psc_challenge1",
@@ -340,7 +348,7 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
         if request.url.path.endswith("/verification-keys"):
             return httpx.Response(200, json={"kind": "pod_verification_keys_v1", "keys": {"key": PUBLIC}})
         if request.url.path.endswith("/endpoint"):
-            return httpx.Response(200, json=_endpoint())
+            return httpx.Response(200, json=endpoint)
         if request.url.path.endswith("/pod-binding"):
             if refusal in {"PUPPY_OWNER_APPROVAL_REQUIRED", "unknown"}:
                 return httpx.Response(403, json={"detail": {
@@ -431,8 +439,8 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
         "/api/one/personal-agent/endpoint",
         "/api/one/personal-agent/verification-keys",
         "/api/account/trusted-devices/device-1/pod-binding",
-        "/api/one/pod/session/challenge",
-        "/api/one/pod/session/admit",
+        prefix + "/api/one/pod/session/challenge",
+        prefix + "/api/one/pod/session/admit",
     ]
     pin = json.loads((tmp_path / "hussh-one/puppy-pod-pin.json").read_text())
     assert pin["podKeyId"] == "pod-key-1"
@@ -874,3 +882,24 @@ async def test_profile_stop_retains_lock_until_blocked_admission_settles(
                 await task
             except asyncio.CancelledError:
                 pass
+
+
+@pytest.mark.parametrize("path", [
+    "/u/other", "/u/owner-1/", "/u/owner-1?token=x", "/u/owner-1#x",
+    "/u/owner-1/../owner-1", "/u/%6fwner-1", "/u/owner-1%2f", "/u//owner-1",
+])
+def test_pin_refuses_ambiguous_sandbox_path(tmp_path, path):
+    with pytest.raises(DirectPodRefused):
+        _pin_endpoint(tmp_path, {**_endpoint(), "url": "https://edge.example" + path}, "dev")
+
+
+@pytest.mark.parametrize("change", [
+    {"deployment_target": "user_gcp"}, {"platform": "web"},
+    {"hosting_mode": "hussh_hosted"}, {"deployment_target": "azure"},
+])
+def test_sandbox_binding_requires_mac_and_exact_placement(change):
+    endpoint = {**_endpoint(), "url": "https://edge.example/u/owner-1"}
+    binding = {**_binding(), "url": endpoint["url"], "deployment_target": "ace",
+               "platform": "macos", **change}
+    with pytest.raises(DirectPodRefused):
+        _validate_binding(binding, endpoint, user_id="user-1", device_id="device-1", environment="dev")

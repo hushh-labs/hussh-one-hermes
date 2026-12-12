@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hushh Labs
 # SPDX-License-Identifier: Apache-2.0
-"""Owner-bound Puppy connection to a BYOC pod.
+"""Owner-bound Puppy connection to a private pod.
 
 The hub issues a signed binding and publishes the endpoint. Inference frames
 travel only on the device-to-pod socket and are sealed for that pod incarnation.
@@ -211,6 +211,15 @@ def _verify_hub_signature(payload: dict[str, Any], signature: str, keys: dict[st
         raise DirectPodRefused("Hub signature did not authenticate") from exc
 
 
+def _sandbox_endpoint(url: str, owner: str, environment: str) -> bool:
+    # The signed hub endpoint pins the origin. Require the exact, unescaped owner path.
+    return bool(
+        environment == "dev"
+        and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", owner)
+        and re.fullmatch(r"https://[A-Za-z0-9.-]+/u/" + re.escape(owner), url)
+    )
+
+
 def _pin_endpoint(
     profile_home: Path,
     record: dict[str, Any],
@@ -222,9 +231,11 @@ def _pin_endpoint(
     if (
         record.get("kind") != "pod_endpoint_v1"
         or urlsplit(url).scheme != "https"
-        or urlsplit(url).username
-        or urlsplit(url).password
-        or urlsplit(url).path not in {"", "/"}
+        or urlsplit(url).username is not None
+        or urlsplit(url).password is not None
+        or (urlsplit(url).path and not _sandbox_endpoint(
+            str(record["url"]), str(record.get("hushhId") or ""), environment
+        ))
         or urlsplit(url).query
         or urlsplit(url).fragment
         or not urlsplit(url).hostname
@@ -244,6 +255,7 @@ def _pin_endpoint(
         if (
             type(prior_version) is not int
             or version < prior_version
+            or previous.get("environment") != environment
             or previous.get("hushhId") != record["hushhId"]
             or (
                 version == prior_version
@@ -270,8 +282,6 @@ def _pin_endpoint(
     temporary.replace(path)
 
 
-#: Agents that run in the owner's own cloud account. Direct Puppy admission is an
-#: owner-cloud affordance on every provider; a hosted agent is never dialled directly.
 _OWNER_CLOUD_TARGETS = frozenset({"user_gcp", "user_azure"})
 
 
@@ -297,7 +307,15 @@ def _validate_binding(
     }
     if any(binding.get(key) != value for key, value in expected.items()):
         raise DirectPodRefused("Puppy binding names another owner or pod")
-    if binding.get("deployment_target") not in _OWNER_CLOUD_TARGETS:
+    target = binding.get("deployment_target")
+    if target == "ace":
+        if (
+            not _sandbox_endpoint(binding["url"], binding["hushh_id"], environment)
+            or binding.get("platform") != "macos"
+            or binding.get("hosting_mode") is not None
+        ):
+            raise DirectPodRefused("Puppy binding names another owner or pod")
+    elif target not in _OWNER_CLOUD_TARGETS or urlsplit(binding["url"]).path:
         raise DirectPodRefused("Puppy binding names another owner or pod")
     if (
         binding.get("scopes") != ["puppy.inference"]
@@ -346,6 +364,7 @@ def _json_response(response: Any) -> dict[str, Any]:
             }
             or response.status_code in {401, 403} and code in {
                 "expired", "revoked", "stale_version", "foreign_incarnation", "foreign_deployment",
+                "foreign_hosting", "non_byoc_puppy",
             }
         ):
             raise DirectPodUnavailable("Waiting for fresh owner-authorized Puppy activation")
