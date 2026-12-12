@@ -346,7 +346,7 @@ class PuppyInferenceRelay:
             models = available[:_MAX_CATALOG_MODELS]
             if selected in available and selected not in models:
                 models = sorted([*models[:-1], selected])
-        except Exception:  # noqa: BLE001 - no local endpoint details leave the device
+        except Exception:  # no local endpoint details leave the device
             models = []
         default_model = _reportable_model(self.model)
         if default_model not in models:
@@ -580,6 +580,9 @@ class PuppyInferenceRelay:
                             chunk = json.loads(raw)
                         except json.JSONDecodeError:
                             continue
+                        # A local worker can fail after HTTP 200 and report the error in-band.
+                        if chunk.get("error") is not None:
+                            raise ValueError("Local model reported a stream error")
                         observed_model = observed_model or _reportable_model(
                             chunk.get("model")
                         )
@@ -646,6 +649,8 @@ class PuppyInferenceRelay:
                         "args": args,
                     })
             await reasoning.flush()
+            if not local_events and not function_calls:
+                raise ValueError("Local model returned no answer or tool call")
             await websocket.send(
                 json.dumps({
                     "type": "inference.result",
@@ -665,7 +670,7 @@ class PuppyInferenceRelay:
                 round((time.monotonic() - started) * 1000), local_events,
                 reasoning.frames,
             )
-        except Exception as exc:  # noqa: BLE001 - do not disclose local endpoint or credentials
+        except Exception as exc:  # do not disclose local endpoint or credentials
             logger.warning(
                 "puppy_inference.failed elapsed_ms=%s reason=%s",
                 round((time.monotonic() - started) * 1000), type(exc).__name__,
@@ -698,7 +703,7 @@ class PuppyInferenceRelay:
         async def infer(frame: dict[str, Any]) -> None:
             try:
                 await self._infer(frame, websocket)
-            except Exception as exc:  # noqa: BLE001 - keep the private endpoint off the wire
+            except Exception as exc:  # keep the private endpoint off the wire
                 logger.warning("puppy_inference.dispatch_failed reason=%s", type(exc).__name__)
                 await websocket.send(json.dumps({
                     "type": "inference.error",

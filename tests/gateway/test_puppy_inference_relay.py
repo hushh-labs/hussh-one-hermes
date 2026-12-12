@@ -117,9 +117,9 @@ def test_direct_profile_uses_selected_local_model_and_refuses_cloud_fallback():
 # refuses a capability it lacks BEFORE the local model is called.
 # --------------------------------------------------------------------------- #
 
-import json as json_module  # noqa: E402
+import json as json_module
 
-import gateway.puppy_inference_relay as relay_mod  # noqa: E402
+import gateway.puppy_inference_relay as relay_mod
 
 _ENDPOINT = "http://127.0.0.1:1234/v1"
 _LOCAL_KEY = "local-model-secret-key"
@@ -692,3 +692,43 @@ async def test_a_request_needing_nothing_the_profile_lacks_reaches_the_model_neg
         "inference.result",
         "inference.done",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        ['data: {"choices":[{"delta":{"role":"assistant"}}]}', "data: [DONE]"],
+        ['data: {"choices":[{"delta":{"reasoning":"thinking"}}]}', "data: [DONE]"],
+        [
+            'data: {"choices":[{"delta":{"content":"partial"}}]}',
+            'data: {"error":{"message":"private runtime detail"}}',
+        ],
+    ],
+)
+async def test_failed_local_stream_never_reports_completion(monkeypatch, lines):
+    _Client.lines = lines
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    socket = _Socket()
+    await _relay()._infer({"requestId": "failed-stream"}, socket)
+    assert socket.frames[-1] == {
+        "type": "inference.error",
+        "requestId": "failed-stream",
+        "code": "LOCAL_MODEL_UNAVAILABLE",
+    }
+    assert not any(f["type"] in {"inference.result", "inference.done"} for f in socket.frames)
+
+
+@pytest.mark.asyncio
+async def test_tool_call_without_text_is_a_valid_completion(monkeypatch):
+    call = {"id": "call-7", "function": {"name": "lookup", "arguments": "{}"}}
+    chunk = {"choices": [{"delta": {"tool_calls": [call]}}]}
+    _Client.lines = ["data: " + json_module.dumps(chunk), "data: [DONE]"]
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    socket = _Socket()
+    await _relay()._infer({"requestId": "tool-only"}, socket)
+    result, done = socket.frames
+    assert result["type"] == "inference.result"
+    assert result["functionCalls"] == [{"id": "call-7", "name": "lookup", "args": {}}]
+    assert done["type"] == "inference.done"
