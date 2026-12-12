@@ -201,6 +201,22 @@ def _tools(body: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _completed_tool_calls(calls: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+    function_calls: list[dict[str, Any]] = []
+    for call in calls.values():
+        try:
+            args = json.loads(call["args"] or "{}")
+        except json.JSONDecodeError:
+            args = {}
+        if call["name"]:
+            function_calls.append({
+                "id": call["id"],
+                "name": call["name"],
+                "args": args,
+            })
+    return function_calls
+
+
 class PuppyInferenceRelay:
     def __init__(
         self,
@@ -636,18 +652,7 @@ class PuppyInferenceRelay:
                                 function.get("name") or ""
                             )
                             target["args"] += str(function.get("arguments") or "")
-            function_calls: list[dict[str, Any]] = []
-            for call in calls.values():
-                try:
-                    args = json.loads(call["args"] or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-                if call["name"]:
-                    function_calls.append({
-                        "id": call["id"],
-                        "name": call["name"],
-                        "args": args,
-                    })
+            function_calls = _completed_tool_calls(calls)
             await reasoning.flush()
             if not local_events and not function_calls:
                 raise ValueError("Local model returned no answer or tool call")

@@ -492,7 +492,7 @@ def test_dev_uses_the_enrolling_profiles_project_for_exchange_and_refresh(tmp_pa
     http = DevHttp()
     client = _client(tmp_path, http=http)
     path = tmp_path / "config.yaml"
-    path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n")
+    path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n", encoding="utf-8")
     client.start_authorization(device_name="Mac", environment="dev")
     server = _FakeServer()
     with client._pending_lock:
@@ -500,11 +500,11 @@ def test_dev_uses_the_enrolling_profiles_project_for_exchange_and_refresh(tmp_pa
         client._pending["server"] = server
         verifier = client._pending["verifier"]
     listener.server_close()
-    path.write_text("hussh_one:\n  dev_firebase_web_api_key: changed\n")
+    path.write_text("hussh_one:\n  dev_firebase_web_api_key: changed\n", encoding="utf-8")
     client._serve_authorization(server, verifier)
     assert client._pending["status"] == "connected"
     assert http.keys == ["dev-public-key", "dev-public-key"]
-    path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n")
+    path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n", encoding="utf-8")
     restored = HusshIdentityClient(profile_home=tmp_path, keychain=client.keychain, http=http)
     assert restored.id_token(non_interactive=True) == "refreshed"
     assert http.keys == ["dev-public-key"] * 4
@@ -514,7 +514,7 @@ def test_dev_uses_the_enrolling_profiles_project_for_exchange_and_refresh(tmp_pa
 def test_dev_refuses_missing_or_foreign_project_before_approval(tmp_path, key):
     http = DevHttp(project="other")
     client = _client(tmp_path, http=http)
-    (tmp_path / "config.yaml").write_text(f"hussh_one:\n  dev_firebase_web_api_key: {key}\n")
+    (tmp_path / "config.yaml").write_text(f"hussh_one:\n  dev_firebase_web_api_key: {key}\n", encoding="utf-8")
     try:
         with pytest.raises(HusshIdentityError, match="Dev Firebase"):
             client.start_authorization(device_name="Mac", environment="dev")
@@ -534,14 +534,14 @@ def test_legacy_dev_session_requires_reconnect_without_unlinking(tmp_path):
             return response
 
     client = _client(tmp_path, http=LegacySession())
-    (tmp_path / "config.yaml").write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n")
+    (tmp_path / "config.yaml").write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n", encoding="utf-8")
     state = IdentityState(
         user_id="user-1", device_id="tdv_example", profile_id=client.profile_id,
         account_email="owner@example.com", environment="dev",
         api_base=ENVIRONMENTS["dev"][0], web_base=ENVIRONMENTS["dev"][1],
     )
     client.identity_path.parent.mkdir(parents=True, exist_ok=True)
-    client.identity_path.write_text(json.dumps(state.to_json()))
+    client.identity_path.write_text(json.dumps(state.to_json()), encoding="utf-8")
     account = client._account("firebase-refresh-token")
     client.keychain.set(account, b"old-session")
     assert client.session_state(non_interactive=True) == "expired"

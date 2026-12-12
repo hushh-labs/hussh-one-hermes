@@ -442,10 +442,10 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
         prefix + "/api/one/pod/session/challenge",
         prefix + "/api/one/pod/session/admit",
     ]
-    pin = json.loads((tmp_path / "hussh-one/puppy-pod-pin.json").read_text())
+    pin = json.loads((tmp_path / "hussh-one/puppy-pod-pin.json").read_text(encoding="utf-8-sig"))
     assert pin["podKeyId"] == "pod-key-1"
     pin_path = tmp_path / "hussh-one/puppy-pod-pin.json"
-    pin_path.write_text(json.dumps({**pin, "url": "https://previous-pod.example"}))
+    pin_path.write_text("\ufeff" + json.dumps({**pin, "url": "https://previous-pod.example"}), encoding="utf-8")
     paths.clear()
     with pytest.raises(DirectPodRefused, match="endpoint changed"):
         _admit(identity)
@@ -727,7 +727,7 @@ def relay_service_profile(tmp_path, monkeypatch):
         "model": {"default": "local/fixture", "base_url": "http://127.0.0.1:1234/v1"},
         "hussh_one": {"puppy": {"auto_start": True}},
     }
-    (home / "config.yaml").write_text(yaml.safe_dump(config))
+    (home / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
     return home, config
 
 
@@ -745,7 +745,7 @@ async def test_profile_relay_does_not_open_identity_without_local_opt_in(
         config["hussh_one"]["puppy"]["auto_start"] = False
     else:
         config["model"]["base_url"] = "https://provider.example/v1"
-    (home / "config.yaml").write_text(yaml.safe_dump(config))
+    (home / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
 
     def unexpected_identity(*args, **kwargs):
         raise AssertionError("No identity or network client should be opened")
