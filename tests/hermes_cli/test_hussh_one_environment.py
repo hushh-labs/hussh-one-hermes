@@ -16,6 +16,7 @@ repair stays in the environment the identity already lives in.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -75,7 +76,7 @@ class FakeHttp:
                 {
                     "firebase_custom_token": "custom-token",
                     "user_id": "user-1",
-                    "device_id": "tdv_production",
+                    "device_id": "tdv_example",
                     "account_email": "owner@example.com",
                 }
             )
@@ -464,3 +465,85 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
 
         assert "/hussh-one connect [uat|production]" in help_text
         assert "hussh_one.environment" in help_text
+
+
+class DevHttp(FakeHttp):
+    def __init__(self, project: str = "621416509462") -> None:
+        super().__init__()
+        self.project = project
+        self.keys: list[str] = []
+
+    def get(self, url, **kwargs):
+        if url.endswith("/v1/projects"):
+            self.keys.append(kwargs["params"]["key"])
+            return FakeResponse({"projectId": self.project})
+        assert url == ENVIRONMENTS["dev"][0] + "/api/account/trusted-devices"
+        return FakeResponse({"devices": [{"device_id": "tdv_example", "status": "active"}]})
+
+    def post(self, url, **kwargs):
+        if "params" in kwargs:
+            self.keys.append(kwargs["params"]["key"])
+        if url.endswith("/v1/token"):
+            return FakeResponse({"id_token": "refreshed", "project_id": self.project})
+        return super().post(url, **kwargs)
+
+
+def test_dev_uses_the_enrolling_profiles_project_for_exchange_and_refresh(tmp_path):
+    http = DevHttp()
+    client = _client(tmp_path, http=http)
+    path = tmp_path / "config.yaml"
+    path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n")
+    client.start_authorization(device_name="Mac", environment="dev")
+    server = _FakeServer()
+    with client._pending_lock:
+        listener = client._pending["server"]
+        client._pending["server"] = server
+        verifier = client._pending["verifier"]
+    listener.server_close()
+    path.write_text("hussh_one:\n  dev_firebase_web_api_key: changed\n")
+    client._serve_authorization(server, verifier)
+    assert client._pending["status"] == "connected"
+    assert http.keys == ["dev-public-key", "dev-public-key"]
+    path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n")
+    restored = HusshIdentityClient(profile_home=tmp_path, keychain=client.keychain, http=http)
+    assert restored.id_token(non_interactive=True) == "refreshed"
+    assert http.keys == ["dev-public-key"] * 4
+
+
+@pytest.mark.parametrize("key", ["", "other-project"])
+def test_dev_refuses_missing_or_foreign_project_before_approval(tmp_path, key):
+    http = DevHttp(project="other")
+    client = _client(tmp_path, http=http)
+    (tmp_path / "config.yaml").write_text(f"hussh_one:\n  dev_firebase_web_api_key: {key}\n")
+    try:
+        with pytest.raises(HusshIdentityError, match="Dev Firebase"):
+            client.start_authorization(device_name="Mac", environment="dev")
+        assert client._pending is None
+        assert http.posted == []
+    finally:
+        client.cancel_pending_authorization()
+
+
+def test_legacy_dev_session_requires_reconnect_without_unlinking(tmp_path):
+    class LegacySession(DevHttp):
+        def post(self, url, **kwargs):
+            assert url == "https://securetoken.googleapis.com/v1/token"
+            assert kwargs["params"]["key"] == "dev-public-key"
+            response = FakeResponse({"error": {"message": "PROJECT_NUMBER_MISMATCH"}})
+            response.status_code = 400
+            return response
+
+    client = _client(tmp_path, http=LegacySession())
+    (tmp_path / "config.yaml").write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n")
+    state = IdentityState(
+        user_id="user-1", device_id="tdv_example", profile_id=client.profile_id,
+        account_email="owner@example.com", environment="dev",
+        api_base=ENVIRONMENTS["dev"][0], web_base=ENVIRONMENTS["dev"][1],
+    )
+    client.identity_path.parent.mkdir(parents=True, exist_ok=True)
+    client.identity_path.write_text(json.dumps(state.to_json()))
+    account = client._account("firebase-refresh-token")
+    client.keychain.set(account, b"old-session")
+    assert client.session_state(non_interactive=True) == "expired"
+    assert client.read_state() == state
+    assert client.keychain.get(account) == b"old-session"

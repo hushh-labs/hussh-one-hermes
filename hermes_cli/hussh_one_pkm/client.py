@@ -33,9 +33,9 @@ PRODUCTION_API_BASE = "https://api.hushh.ai"
 PRODUCTION_WEB_BASE = "https://one.hushh.ai"
 # The environments a device may enroll against. UAT and production are two
 # deployments of the same Firebase project behind different hosts. Dev is an
-# isolated, disposable deployment for owner-bound verification; it uses the
-# same identity provider but a separate API and web origin. Keeping the bundles
-# explicit prevents a typo or a signed-in device from silently crossing lanes.
+# isolated deployment for owner-bound verification with its own Firebase
+# project, API and web origin. Explicit bundles keep a signed-in device
+# from silently crossing environments.
 # The names are the ones the One web binds into the passkey vault-handoff AAD
 # ("production" on one.hushh.ai, "uat" or "dev" on their respective hosts);
 # a different spelling here would make every handoff fail to decrypt.
@@ -54,6 +54,7 @@ _ENVIRONMENT_ALIASES = {"prod": "production"}
 # production share one Firebase project, so this one key serves both.
 UAT_FIREBASE_WEB_API_KEY = "AIzaSyAJ0RDWrBYF6yIDvwdyoAVO4K5QkL218Yc"
 FIREBASE_WEB_API_KEY = UAT_FIREBASE_WEB_API_KEY
+DEV_FIREBASE_PROJECT_NUMBER = "621416509462"
 VAULT_HANDOFF_ALGORITHM = "X25519-AES256-GCM"
 VAULT_HANDOFF_VERSION = "hussh-one-trusted-device-vault-handoff-v1"
 
@@ -175,6 +176,31 @@ class HusshIdentityClient:
         self._pending: dict[str, Any] | None = None
         self._pending_lock = threading.Lock()
 
+    def _firebase_web_key(self, environment: str) -> str:
+        if environment in {"uat", "production"}:
+            return UAT_FIREBASE_WEB_API_KEY
+        if environment != "dev":
+            raise HusshIdentityError("Unknown Hussh One identity environment.")
+        from agent.runtime_scope import bind_profile_scope
+        from hermes_cli.config import cfg_get, load_config_readonly
+
+        with bind_profile_scope(self.profile_home, hydrate_secrets=False):
+            key = cfg_get(load_config_readonly(), "hussh_one", "dev_firebase_web_api_key")
+        if not isinstance(key, str) or not key.strip():
+            raise HusshIdentityError("Configure the Dev Firebase web key in this profile.")
+        # Check the public project before a repair can replace a working device.
+        try:
+            project = self.http.get(
+                "https://identitytoolkit.googleapis.com/v1/projects", params={"key": key}
+            )
+            project.raise_for_status()
+            metadata = project.json()
+        except (httpx.HTTPError, ValueError):
+            raise HusshIdentityError("Could not verify the Dev Firebase project.") from None
+        if not isinstance(metadata, dict) or str(metadata.get("projectId")) != DEV_FIREBASE_PROJECT_NUMBER:
+            raise HusshIdentityError("This web key does not identify the Dev Firebase project.")
+        return key
+
     def _account(self, kind: str) -> str:
         return f"{self.profile_id}:{kind}"
 
@@ -288,6 +314,7 @@ class HusshIdentityClient:
         """
         environment_name = resolve_environment(environment)
         api_base, web_base = ENVIRONMENTS[environment_name]
+        firebase_key = self._firebase_web_key(environment_name)
         verifier = secrets.token_urlsafe(64)[:86]
         challenge = (
             base64
@@ -335,6 +362,7 @@ class HusshIdentityClient:
                 "vault_handoff_private_key": vault_handoff_private_key,
                 "expected_account_email": (expected_account_email or "").strip().lower(),
                 "environment": environment_name,
+                "firebase_key": firebase_key,
                 "api_base": api_base,
                 "web_base": web_base,
             }
@@ -449,6 +477,9 @@ class HusshIdentityClient:
                 api_base = str(pending.get("api_base") or UAT_API_BASE)
                 web_base = str(pending.get("web_base") or UAT_WEB_BASE)
                 environment = str(pending.get("environment") or DEFAULT_ENVIRONMENT)
+                firebase_key = pending.get("firebase_key")
+            if not firebase_key:
+                firebase_key = self._firebase_web_key(environment)
             exchange = self.http.post(
                 f"{api_base}/api/account/trusted-device-authorizations/exchange",
                 json={"code": result["code"], "code_verifier": verifier},
@@ -457,7 +488,7 @@ class HusshIdentityClient:
             payload = exchange.json()
             firebase = self.http.post(
                 "https://identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken",
-                params={"key": UAT_FIREBASE_WEB_API_KEY},
+                params={"key": firebase_key},
                 json={
                     "token": payload["firebase_custom_token"],
                     "returnSecureToken": True,
@@ -582,7 +613,10 @@ class HusshIdentityClient:
 
     def id_token(self, *, non_interactive: bool = False) -> str:
         state = self.read_state()
-        if state is not None and not state.account_email:
+        if state is None:
+            self.lock_identity()
+            raise HusshIdentityError("The local Hussh identity state is unavailable.")
+        if not state.account_email:
             raise HusshIdentityError(
                 "Reconnect Hussh One to verify this account before vault access."
             )
@@ -595,7 +629,7 @@ class HusshIdentityClient:
             raise HusshIdentityError("Connect this Hermes profile to Hussh One first.")
         response = self.http.post(
             "https://securetoken.googleapis.com/v1/token",
-            params={"key": UAT_FIREBASE_WEB_API_KEY},
+            params={"key": self._firebase_web_key(state.environment)},
             data={
                 "grant_type": "refresh_token",
                 "refresh_token": refresh_token.decode("utf-8"),
@@ -627,9 +661,6 @@ class HusshIdentityClient:
             except KeychainInteractionRequiredError:
                 if not non_interactive:
                     raise
-        if state is None:
-            self.lock_identity()
-            raise HusshIdentityError("The local Hussh identity state is unavailable.")
         devices = self.http.get(
             f"{state.api_base}/api/account/trusted-devices",
             headers={"Authorization": f"Bearer {self._id_token}"},

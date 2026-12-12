@@ -33,6 +33,15 @@ first vault through protected macOS prompts. Hermes shows the verified account
 email locally and receives a narrow native Desktop write capability for
 explicitly approved PKM writes.
 
+## Dev profiles
+
+For a Dev Mac, set `hussh_one.dev_firebase_web_api_key` in the owning profile's
+`config.yaml` to the public `NEXT_PUBLIC_FIREBASE_API_KEY` used by the Dev web
+app. Hermes checks that the key belongs to the Dev Firebase project before
+starting approval or refreshing a session. A Mac linked before project isolation
+needs a same-account reconnect. Keep its local vault and files in place.
+UAT and production retain their existing configuration.
+
 ## How it works
 
 - `hermes_cli/hussh_one_pkm/client.py` owns Authorization Code + PKCE, Firebase
