@@ -96,12 +96,20 @@ def _alive_after_parent_kill(tmp_path: Path, job_flags=(0, 0x1000)) -> tuple[boo
                 pytest.fail(f"AssignProcessToJobObject failed (winerror={error})")
         resume_suspended_child(parent)
         grandchild_file = Path(f"{out}.grandchild")
-        wait_until(lambda: (out.exists() and grandchild_file.exists()) or parent.poll() is not None,
-                   timeout=60, what="the parent's children")
-        assert out.exists() and grandchild_file.exists(), f"parent exited {parent.poll()} before its children"
-        report = json.loads(out.read_text(encoding="utf-8-sig"))
-        children = {name: report[name] for name in ("owned", "bridge", "detached", "plain")}
-        children["grandchild"] = int(grandchild_file.read_text(encoding="utf-8-sig"))
+
+        def read_children():
+            # Windows can report the target name before the rename releases
+            # its sharing lock. Wait for both reports to be readable.
+            try:
+                report = json.loads(out.read_text(encoding="utf-8-sig"))
+                report["grandchild"] = int(grandchild_file.read_text(encoding="utf-8-sig"))
+                return report
+            except (FileNotFoundError, PermissionError):
+                assert parent.poll() is None, f"parent exited {parent.returncode} before its children"
+                return None
+
+        report = wait_until(read_children, timeout=60, what="the parent's children")
+        children = {name: report[name] for name in ("owned", "bridge", "detached", "plain", "grandchild")}
         procs = {name: psutil.Process(pid) for name, pid in children.items()}
         parent.kill()  # TerminateProcess: no atexit, no cleanup, like a crash or Task Manager kill
         parent.wait(timeout=30)

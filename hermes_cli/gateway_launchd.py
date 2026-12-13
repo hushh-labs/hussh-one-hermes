@@ -310,7 +310,7 @@ def _spawn_detached_gateway() -> bool:
         "    resource.setrlimit(resource.RLIMIT_NOFILE, (limit, limit))\n"
         "except Exception:\n"
         "    pass\n"
-        f"cmd={command!r}\n"
+        "cmd=sys.argv[1:]\n"
         f"out_path={str(out_path)!r}\n"
         f"err_path={str(err_path)!r}\n"
         "while True:\n"
@@ -327,7 +327,7 @@ def _spawn_detached_gateway() -> bool:
         with open(out_path, "ab") as out, open(err_path, "ab") as err:
             # detached-spawn: ok — foreground-less gateway watchdog, a service meant to outlive the CLI
             proc = popen_detached(
-                [sys.executable, "-c", script],
+                [sys.executable, "-c", script, *command],
                 stdin=subprocess.DEVNULL,
                 stdout=out,
                 stderr=err,
@@ -343,7 +343,7 @@ def _stop_detached_gateway_watchdog() -> None:
     """Best-effort stop for the detached fallback watchdog."""
     path = _gw().get_hermes_home() / _gw()._DETACHED_WATCHDOG_PID_FILE
     try:
-        raw = path.read_text(encoding="utf-8").strip()
+        raw = path.read_text(encoding="utf-8-sig").strip()
         pid = int(raw)
     except (FileNotFoundError, ValueError, OSError):
         return

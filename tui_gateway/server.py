@@ -1517,7 +1517,7 @@ def _session_info(agent, session: dict | None = None) -> dict:
     pending_model = str(pending_switch.get("display_model") or "").strip()
     pending_provider = str(pending_switch.get("display_provider") or "").strip()
     display_route = dict(model_route)
-    if display_route["provider"] == "custom" and "provider" not in mirror and agent is not None:
+    if display_route["provider"] == "custom" and not sess.get("_compute_host_active") and agent is not None:
         display_route["provider"] = _scoped_session_provider(agent, sess)
     if pending_model:
         display_route["model"] = pending_model

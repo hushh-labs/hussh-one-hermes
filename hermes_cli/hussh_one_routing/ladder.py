@@ -126,7 +126,7 @@ def drain(
             try:
                 if unload(identifier):
                     unloaded.append(identifier)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.debug("unload failed for %s", identifier, exc_info=True)
 
     remaining = [
@@ -272,13 +272,13 @@ def walk(
             if available_gb is not None:
                 try:
                     rung.available_gb_before_load = available_gb()
-                except Exception:  # noqa: BLE001
+                except Exception:
                     logger.debug("memory probe failed", exc_info=True)
 
             if load is not None and context_length:
                 try:
                     rung.context_length = load(model, context_length)
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     rung.load_error = f"could not load at {context_length}: {exc}"
                     announce(f"{model}: {rung.load_error}")
                     rungs.append(rung)
@@ -309,7 +309,7 @@ def walk(
                 if verify_context is not None and rung.context_length:
                     try:
                         current = verify_context(model)
-                    except Exception:  # noqa: BLE001
+                    except Exception:
                         current = None
                     if current != rung.context_length:
                         rung.interference_detected = True

@@ -38,7 +38,7 @@ import json
 import logging
 import os
 import re
-import shutil
+from hermes_platform.resolver import locate_command
 import sys
 import urllib.error
 import urllib.request
@@ -52,15 +52,15 @@ from hermes_cli.urllib_security import open_credentialed_url
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "catalog_sizes",
+    "ensure_capacity",
+    "host_memory",
     "list_models",
     "loaded_models",
-    "parse_lms_ps",
     "parse_lms_ls",
-    "catalog_sizes",
-    "host_memory",
+    "parse_lms_ps",
     "plan_eviction",
     "unload_model",
-    "ensure_capacity",
 ]
 
 DEFAULT_SERVER_ROOT = "http://127.0.0.1:1234"
@@ -220,7 +220,8 @@ def _lms_binary() -> Optional[str]:
             return str(installed)
     except OSError:
         pass
-    return shutil.which("lms")
+    command = locate_command("lms").command
+    return command[0] if command else None
 
 
 def _column_spans(header: str) -> list[tuple[str, int, Optional[int]]]:

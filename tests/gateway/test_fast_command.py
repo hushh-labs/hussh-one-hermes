@@ -217,7 +217,7 @@ async def test_handle_fast_command_session_scoped_by_default(monkeypatch, tmp_pa
     runner = _make_runner()
 
     monkeypatch.setattr(gateway_run, "_hermes_home", tmp_path)
-    monkeypatch.setattr(gateway_run, "_load_gateway_config", lambda: {})
+    monkeypatch.setattr(gateway_run, "_load_gateway_config", dict)
     monkeypatch.setattr(gateway_run, "_resolve_gateway_model", lambda config=None: "gpt-5.4")
 
     response = await runner._handle_fast_command(_make_event("/fast fast"))
@@ -225,7 +225,7 @@ async def test_handle_fast_command_session_scoped_by_default(monkeypatch, tmp_pa
     assert "FAST" in response
     assert runner._service_tier == "priority"
     # Session override recorded; config.yaml NOT written.
-    assert runner._session_service_tier_overrides
+    assert set(_tier_overrides(runner).values()) == {"priority"}
     assert not (tmp_path / "config.yaml").exists()
 
 

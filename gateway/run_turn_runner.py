@@ -1353,7 +1353,19 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         """Apply the canonical Hussh header to WhatsApp replies only."""
         ctx = self._ctx
         runner = self._runner
-        if getattr(ctx.source, "platform", None) != Platform.WHATSAPP:
+        if not response_text or ctx.source.platform != Platform.WHATSAPP:
+            return response_text
+
+        from gateway.response_filters import is_intentional_silence_response
+
+        if is_intentional_silence_response(response_text):
+            return response_text
+        # Only the delivery adapter knows the active profile's reply policy.
+        # Relay and other transports can carry a WhatsApp source as well.
+        from gateway.platforms.whatsapp_common import WhatsAppBehaviorMixin
+
+        adapter = runner._delivery_adapter_for(ctx.source)
+        if not isinstance(adapter, WhatsAppBehaviorMixin):
             return response_text
 
         from hermes_cli.hussh_one_header import apply_whatsapp_header
@@ -1368,12 +1380,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 model_override = (
                     getattr(runner, "_session_model_overrides", None) or {}
                 ).get(ctx.session_key, {}) or {}
-        whatsapp_config = runner.config.platforms.get(Platform.WHATSAPP)
-        config_prefix = (
-            whatsapp_config.extra.get("reply_prefix")
-            if whatsapp_config and getattr(whatsapp_config, "extra", None)
-            else None
-        )
+        config_prefix = adapter.config.extra.get("reply_prefix")
         from gateway.run import _resolve_gateway_model
         return apply_whatsapp_header(
             response_text,

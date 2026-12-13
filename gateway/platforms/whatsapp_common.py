@@ -23,6 +23,7 @@ from gateway.platforms._shared import (
     get_scoped_secret as _get_wsecret
 )
 from gateway.platforms.access_policy_mixin import OwnAccessPolicyMixin
+from hermes_cli.brand import BRAND_DISPLAY_NAME, default_whatsapp_reply_prefix
 
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,34 @@ class WhatsAppBehaviorMixin(OwnAccessPolicyMixin):
     ALLOW_ALL_ENV_PREFIX = "WHATSAPP"
     supports_code_blocks = True  # WhatsApp renders fenced code blocks (monospace)
 
-    DEFAULT_REPLY_PREFIX: str = "☤ *Hermes Agent*\n────────────\n"
+    config: Any
+    _reply_prefix: Optional[str]
+    DEFAULT_REPLY_PREFIX: str = default_whatsapp_reply_prefix()
+
+    def _ensure_brand_floor(self, body: str) -> str:
+        return self.branded_reply(body, self._reply_prefix)
+
+    @staticmethod
+    def branded_reply(body: str, prefix: Optional[str]) -> str:
+        """Apply Hussh One's single canonical WhatsApp header idempotently."""
+        if not body or not body.strip():
+            return body
+        try:
+            from gateway.run import _load_gateway_config, _resolve_gateway_model
+            from hermes_cli.hussh_one_header import ensure_single_whatsapp_header
+            cfg = _load_gateway_config()
+            model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
+            return ensure_single_whatsapp_header(
+                body,
+                _resolve_gateway_model(cfg) or None,
+                is_select_mode=False,
+                provider=model_cfg.get("provider") or None,
+                base_url=model_cfg.get("base_url") or None,
+                config_prefix=prefix,
+            )
+        except Exception:
+            logger.exception("Failed to apply Hussh One WhatsApp brand floor")
+            return f"{BRAND_DISPLAY_NAME}\n{body}"
 
     _OUTBOUND_INVISIBLE_CHARS_RE = re.compile(r"[\u200b\u2060\u2063\ufeff]")
     _OUTBOUND_ODD_SPACE_RE = re.compile(r"[\u00a0\u1680\u180e\u2000-\u200a\u202f\u205f\u3000]")
@@ -71,6 +99,21 @@ class WhatsAppBehaviorMixin(OwnAccessPolicyMixin):
         if not content:
             return content
         return cls._OUTBOUND_ODD_SPACE_RE.sub(" ", cls._OUTBOUND_INVISIBLE_CHARS_RE.sub("", content))
+
+    def _apply_container_triggers(self, bridge_env: dict[str, str]) -> None:
+        # Forward container (and legacy capsule) trigger config from YAML when not overridden by env.
+        from gateway.whatsapp_capsule import list_containers
+        containers = list_containers(self.config)
+        if containers:
+            member_jids = [c.jid for c in containers if c.inbound_trigger and c.trigger_condition.who == "members"]
+            owner_jids = [c.jid for c in containers if c.inbound_trigger and c.trigger_condition.who == "owner_only"]
+            if member_jids and not bridge_env.get("WHATSAPP_CONTAINER_GROUPS"):
+                bridge_env["WHATSAPP_CONTAINER_GROUPS"] = ",".join(member_jids)
+            if owner_jids and not bridge_env.get("WHATSAPP_ALLOWED_GROUPS"):
+                bridge_env["WHATSAPP_ALLOWED_GROUPS"] = ",".join(owner_jids)
+            token_map = {c.jid: c.trigger_tokens for c in containers if c.trigger_tokens}
+            if token_map and not bridge_env.get("WHATSAPP_GROUP_TRIGGER_TOKENS"):
+                bridge_env["WHATSAPP_GROUP_TRIGGER_TOKENS"] = json.dumps(token_map)
 
     def _effective_reply_prefix(self) -> str:
         """Prefix for outgoing replies in self-chat mode (Cloud API overrides to ``""``)."""

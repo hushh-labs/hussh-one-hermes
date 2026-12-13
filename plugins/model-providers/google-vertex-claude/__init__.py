@@ -27,11 +27,7 @@ google_vertex_claude = GoogleVertexClaudeProfile(
     display_name="Google Vertex AI Claude",
     description="Google Vertex AI Claude via Application Default Credentials.",
     signup_url="https://cloud.google.com/vertex-ai/generative-ai/docs/partner-models/claude/use-claude",
-    env_vars=(
-        "GOOGLE_CLOUD_PROJECT",
-        "GOOGLE_CLOUD_LOCATION",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-    ),
+    env_vars=(),  # SDK credentials, like Vertex. Project and region are routing metadata.
     base_url="https://aiplatform.googleapis.com",
     auth_type="gcp_sdk",
     supports_health_check=False,

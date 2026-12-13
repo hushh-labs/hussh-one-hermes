@@ -1148,6 +1148,12 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
         from hermes_cli.mcp_picker import run_mcp_picker
         run_mcp_picker(on_reload=self._reload_mcp)
 
+    def _handle_hussh_one_command(self, cmd_original: str) -> None:
+        """Use the same local, protected device flow as the interactive dashboard."""
+        from tui_gateway.methods_slash import _hussh_one_setup_output
+
+        print(_hussh_one_setup_output(cmd_original.partition(" ")[2]))
+
     @classmethod
     def _slash_handler(cls, canonical: str) -> tuple[str, bool] | None:
         """(method name, pass cmd_original?) for a registered command, else None."""

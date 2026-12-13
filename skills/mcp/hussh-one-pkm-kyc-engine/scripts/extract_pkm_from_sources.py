@@ -47,7 +47,7 @@ def extract_attributes_with_active_model(
     api_key: str,
     model: Optional[str] = None,
     api_base: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Submit high-resolution document data directly to the multimodal model provider."""
     active_model = model or resolve_active_model()
     # Normalize model prefix for Google endpoint
@@ -88,7 +88,7 @@ def extract_attributes_with_active_model(
     }
 
 
-def parse_extracted_json(raw_text: str) -> Dict[str, Any]:
+def parse_extracted_json(raw_text: str) -> dict[str, Any]:
     """Parse JSON blocks returned from model extraction."""
     clean = raw_text.strip()
     if clean.startswith("```"):

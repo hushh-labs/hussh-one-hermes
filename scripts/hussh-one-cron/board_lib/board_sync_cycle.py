@@ -52,9 +52,9 @@ STATE_CACHE_PATH = os.path.expanduser("~/.hermes/scripts/.board_sync_state.json"
 
 def _load_state() -> dict:
     try:
-        with open(STATE_CACHE_PATH, "r", encoding="utf-8") as fh:
+        with open(STATE_CACHE_PATH, "r", encoding="utf-8-sig") as fh:
             return json.load(fh)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {}
 
 
@@ -63,14 +63,14 @@ def _save_state(state: dict) -> None:
         os.makedirs(os.path.dirname(STATE_CACHE_PATH), exist_ok=True)
         with open(STATE_CACHE_PATH, "w", encoding="utf-8") as fh:
             json.dump(state, fh)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"Warning: could not persist state cache: {exc}", file=sys.stderr)
 
 
 def _gh_json(args: list[str]) -> list[dict]:
     try:
         return board_ops.run_gh_json(args)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"Warning: gh query failed ({' '.join(args[:3])}): {exc}", file=sys.stderr)
         return []
 
@@ -296,7 +296,7 @@ def sync_hierarchy_field(dry_run: bool = False) -> tuple[list[str], bool]:
         opt_ids = {o["name"]: o["id"] for o in hfield.get("options", [])}
         # Use fast, non-flaky paginated GraphQL fetch instead of gh CLI item-list
         items = board_ops.fetch_items_graphql()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return [f"- ⚠️ Hierarchy sync skipped: {exc}"], False
 
     fixed = 0
@@ -328,7 +328,7 @@ def sync_hierarchy_field(dry_run: bool = False) -> tuple[list[str], bool]:
             )
             fixed += 1
             changed = True
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if fixed:
@@ -405,7 +405,7 @@ def sync_taxonomy_fields(dry_run: bool = False) -> tuple[list[str], bool]:
             return ["- ⚠️ Sector/Workstream field missing; skipped."], False
         # Use fast, non-flaky paginated GraphQL fetch instead of gh CLI item-list
         items = board_ops.fetch_items_graphql()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return [f"- ⚠️ Taxonomy sync skipped: {exc}"], False
 
     sec_n = ws_n = 0
@@ -422,7 +422,7 @@ def sync_taxonomy_fields(dry_run: bool = False) -> tuple[list[str], bool]:
                         item_id=it["id"], project_id=project_id,
                         field_id=fields["Sector"]["id"],
                         single_select_option_id=fields["Sector"]["options"][tgt_sec])
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
             sec_n += 1
             changed = True
@@ -433,7 +433,7 @@ def sync_taxonomy_fields(dry_run: bool = False) -> tuple[list[str], bool]:
                         item_id=it["id"], project_id=project_id,
                         field_id=fields["Workstream"]["id"],
                         single_select_option_id=fields["Workstream"]["options"][tgt_ws])
-                except Exception:  # noqa: BLE001
+                except Exception:
                     pass
             ws_n += 1
             changed = True
@@ -584,7 +584,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
                     completed.append(f"{r}#{num} -> ensured on board & marked **Done** (Start: {start_date}, Target: {target_date})")
                     has_changes = True
                     cur_state[key] = sig
-            except Exception:  # noqa: BLE001
+            except Exception:
                 pass
 
     # 1b. Process direct recently closed owned issues
@@ -621,7 +621,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
                 completed.append(f"{r}#{num} -> ensured on board & marked **Done** (Start: {start_date}, Target: {target_date})")
                 has_changes = True
                 cur_state[key] = sig
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if completed:
@@ -679,7 +679,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
                 cur_state[key] = sig
                 active.append(f"🔧 {r}#{issue['number']} *{issue['title']}* -> **{status}**")
                 has_changes = True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             out.append(f"- ⚠️ Failed to sync issue {r}#{issue['number']}: {exc}")
 
     # Open PRs are NOT board items. We only reflect a PR's status onto the board
@@ -725,7 +725,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
                 cur_state[key] = sig
                 active.append(f"🚀 PR {r}#{pr['number']} *{pr['title']}* -> **{status}**")
                 has_changes = True
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
 
     if active:
@@ -755,7 +755,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
                         try:
                             d = board_ops.get_issue_json(r, it["number"])
                             owned = is_owned_by_operator(d)
-                        except Exception:  # noqa: BLE001
+                        except Exception:
                             pass
                         if owned and not dry_run:
                             board_ops.update_task(
@@ -777,7 +777,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
                         out.append(f"  - 👀 {r}#{it['number']} {it['title']} — reporting only")
         if not drift_found:
             out.append("- ✓ **Audit Clean:** no drift detected.")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out.append(f"- ❌ Audit failed: {exc}")
 
     # --- 3b. Hierarchy field maintenance: board-wide, assignee-derived ---------
@@ -786,7 +786,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
         hier_notes, hier_changed = sync_hierarchy_field(dry_run=dry_run)
         out.extend(hier_notes)
         has_changes = has_changes or hier_changed
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out.append(f"- ❌ Hierarchy maintenance failed: {exc}")
 
     # --- 3c. Taxonomy maintenance: Sector (repo) + Workstream (title) ----------
@@ -795,7 +795,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
         tax_notes, tax_changed = sync_taxonomy_fields(dry_run=dry_run)
         out.extend(tax_notes)
         has_changes = has_changes or tax_changed
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out.append(f"- ❌ Taxonomy maintenance failed: {exc}")
 
     # --- 3d. Date alignment: Start=createdAt, Target=closedAt|sprint-end --------
@@ -820,7 +820,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
                 out.append(line)
                 if "set:" in line and not line.rstrip().endswith(" 0"):
                     has_changes = True
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out.append(f"- ❌ Date alignment failed: {exc}")
 
     # --- 4. Stats (read-only) --------------------------------------------------
@@ -835,7 +835,7 @@ def sync_board_cycle(dry_run: bool = False) -> tuple[str, bool]:
             out.append(f"**Total tasks in {r}:** {len(research)}")
             for st, c in sorted(counts.items()):
                 out.append(f"- **{st}:** {c}")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         out.append(f"- Failed to fetch statistics: {exc}")
 
     # Persist the change-detection cache (skip on dry-run to avoid masking deltas).

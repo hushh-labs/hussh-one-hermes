@@ -13,8 +13,9 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from gateway.owner_identity import host_owner_subject as _owner
 import persistence_assembly
+from gateway.owner_identity import host_owner_subject as _owner
+from tools.toolsets import get_toolset_names
 from hermes_constants import reset_hermes_home_override, set_hermes_home_override
 from hermes_cli.active_sessions import active_session_registry_snapshot
 from hermes_cli.browser_connect import ChromeDebugLaunch
@@ -2588,14 +2589,13 @@ def test_load_enabled_toolsets_honors_disabled_project_on_configured_fallback(
 
 
 def test_with_session_toolsets_keeps_desktop_ui_when_project_disabled(monkeypatch):
-    """#54433: a disabled name is subtracted from the client-surface fold-in, but
-    ``desktop_ui`` — the client's own control surface — survives the subtraction."""
+    """#54433: desktop_ui survives the removal of disabled tools from desktop sessions."""
     monkeypatch.setattr(server, "_load_disabled_toolsets", lambda: ["project"])
 
-    assert server._with_session_toolsets(["memory"], "desktop") == ["memory", "catalog", "desktop_ui"]
+    assert server._with_session_toolsets(["memory"], "desktop") == ["catalog", "desktop_ui", "hussh_one", "memory"]
     # Nothing disabled: the fold-in keeps every client-surface toolset.
     monkeypatch.setattr(server, "_load_disabled_toolsets", lambda: None)
-    assert server._with_session_toolsets(["memory"], "desktop") == ["memory", "catalog", "desktop_ui", "project"]
+    assert server._with_session_toolsets(["memory"], "desktop") == ["catalog", "desktop_ui", "hussh_one", "memory", "project"]
 
 
 def test_load_enabled_toolsets_rejects_disabled_mcp_env(monkeypatch, capsys):
@@ -2671,7 +2671,7 @@ def test_load_enabled_toolsets_warns_when_config_fallback_fails(monkeypatch, cap
         config_mod, "load_config", lambda: (_ for _ in ()).throw(RuntimeError("boom"))
     )
 
-    assert server._load_enabled_toolsets() is None
+    assert set(server._load_enabled_toolsets("tui")) == set(get_toolset_names()) - {"hussh_one", "hussh_one_sources"}
     assert capsys.readouterr().err.strip()  # a warning is printed
 
 
@@ -2690,7 +2690,7 @@ def test_load_enabled_toolsets_honors_builtin_env_if_config_fails(monkeypatch):
 def test_load_enabled_toolsets_all_env_means_all(monkeypatch):
     monkeypatch.setenv("HERMES_TUI_TOOLSETS", "all")
 
-    assert server._load_enabled_toolsets() is None
+    assert set(server._load_enabled_toolsets("tui")) == set(get_toolset_names()) - {"hussh_one", "hussh_one_sources"}
 
 
 def test_load_disabled_toolsets_reads_agent_config(monkeypatch):

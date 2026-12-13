@@ -400,6 +400,19 @@ class TestStackedSkillCompletion:
 
 
 class TestSubcommands:
+    def test_classic_cli_dispatches_trusted_device_actions_locally(self, monkeypatch, capsys):
+        from cli import HermesCLI
+        from tui_gateway import methods_slash
+
+        seen = []
+        monkeypatch.setattr(methods_slash, "_hussh_one_setup_output", lambda arg: seen.append(arg) or "local status")
+        handler, pass_command = HermesCLI._slash_handler("hussh-one")
+        assert pass_command
+        getattr(HermesCLI.__new__(HermesCLI), handler)("/hussh-one status")
+        assert seen == ["status"]
+        assert capsys.readouterr().out.strip() == "local status"
+        assert HermesCLI._slash_handler("cron-status") is None
+
     def test_hussh_one_exposes_the_full_trusted_device_lifecycle(self):
         """The picker is the only place most owners find these actions.
 

@@ -62,7 +62,7 @@ RECORDED_FORK_BASE = "9de9c25f620ff7f1ce0fd5457d596052d5159596"
 def _git(*args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(REPO_ROOT), *args],
-        capture_output=True, text=True, timeout=60,
+        check=False, capture_output=True, text=True, timeout=60,
     ).stdout.strip()
 
 
@@ -113,7 +113,7 @@ def find_candidate_commits(since_ref: str | None) -> list[tuple[str, str, str]]:
 def changelog_text() -> str:
     if not CHANGELOG.exists():
         return ""
-    return CHANGELOG.read_text(encoding="utf-8")
+    return CHANGELOG.read_text(encoding="utf-8-sig")
 
 
 def main() -> int:

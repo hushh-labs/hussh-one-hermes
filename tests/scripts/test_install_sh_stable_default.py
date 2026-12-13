@@ -60,6 +60,9 @@ def test_install_lands_on_the_latest_stable_release(tmp_path, side, start, args,
     (bin_dir / "curl").chmod(0o755)
     env = {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "HOME": str(home), "NO_COLOR": "1",
            "GIT_CONFIG_NOSYSTEM": "1"}
+    # Exercise the official stable channel against the redirected local
+    # origin. The fork's default URL would otherwise start a real clone.
+    env["HERMES_REPO_URL"] = OFFICIAL
     if start:
         install.parent.mkdir(parents=True)
         _git(tmp_path, "clone", "-q", OFFICIAL, str(install), env=env)

@@ -83,7 +83,7 @@ class DesiredAgent:
     autostart: bool = False
 
     @classmethod
-    def from_dict(cls, data: Any) -> "DesiredAgent":
+    def from_dict(cls, data: Any) -> DesiredAgent:
         if not isinstance(data, dict):
             raise ValueError(f"fleet entry must be a mapping, got {type(data).__name__}")
         name = str(data.get("name") or "").strip()
@@ -333,7 +333,7 @@ def reconcile(
                     "applied_digest": resolved_digest,
                 }
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             logger.error("sync failed for %s", action.name, exc_info=True)
             if staged is not None:
                 try:
@@ -372,7 +372,7 @@ def write_state(
 
 def read_state(path: Path | str) -> dict[str, Any]:
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except Exception:
         return {"schema_version": SCHEMA_VERSION, "agents": {}}
 

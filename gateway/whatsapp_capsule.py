@@ -27,12 +27,12 @@ from typing import Any, Dict, List, Optional
 # public-info only. Everything that can mutate state, read the owner's
 # filesystem, query the owner's WhatsApp archive, reach consent/MCP, or send
 # laterally is excluded.
-DEFAULT_CONTAINER_ENABLED_TOOLSETS: List[str] = ["web", "vision"]
-DEFAULT_CAPSULE_ENABLED_TOOLSETS: List[str] = DEFAULT_CONTAINER_ENABLED_TOOLSETS
+DEFAULT_CONTAINER_ENABLED_TOOLSETS: list[str] = ["web", "vision"]
+DEFAULT_CAPSULE_ENABLED_TOOLSETS: list[str] = DEFAULT_CONTAINER_ENABLED_TOOLSETS
 
 # Toolsets explicitly stripped from a container session even if some upstream
 # default tried to add them. Defense-in-depth alongside the allow-list.
-DEFAULT_CONTAINER_DISABLED_TOOLSETS: List[str] = [
+DEFAULT_CONTAINER_DISABLED_TOOLSETS: list[str] = [
     "terminal",
     "file",
     "delegation",
@@ -48,7 +48,7 @@ DEFAULT_CONTAINER_DISABLED_TOOLSETS: List[str] = [
     "hussh_one_sources",
     "hussh_whatsapp_archive",  # containers may NEVER query owner WhatsApp archive
 ]
-DEFAULT_CAPSULE_DISABLED_TOOLSETS: List[str] = DEFAULT_CONTAINER_DISABLED_TOOLSETS
+DEFAULT_CAPSULE_DISABLED_TOOLSETS: list[str] = DEFAULT_CONTAINER_DISABLED_TOOLSETS
 
 _DEFAULT_CONTAINER_SYSTEM_PROMPT = (
     "You are operating inside a sandboxed WhatsApp group container. You have NO "
@@ -72,7 +72,7 @@ def _as_bool(value: Any, default: bool = False) -> bool:
     return bool(value)
 
 
-def _as_list(value: Any) -> Optional[List[str]]:
+def _as_list(value: Any) -> Optional[list[str]]:
     if value is None:
         return None
     if isinstance(value, list):
@@ -88,7 +88,7 @@ class TriggerCondition:
 
     who: str = "members"  # "members" (isolated container) | "owner_only"
     require_mention: bool = True
-    trigger_tokens: List[str] = field(default_factory=list)
+    trigger_tokens: list[str] = field(default_factory=list)
     rate_limit_max: int = 30
     rate_limit_window_ms: int = 60_000
 
@@ -104,24 +104,24 @@ class ContainerConfig:
     trigger_condition: TriggerCondition = field(default_factory=TriggerCondition)
     skip_global_memory: bool = True
     skip_global_user_profile: bool = True
-    enabled_toolsets: List[str] = field(
+    enabled_toolsets: list[str] = field(
         default_factory=lambda: list(DEFAULT_CONTAINER_ENABLED_TOOLSETS)
     )
-    disabled_toolsets: List[str] = field(
+    disabled_toolsets: list[str] = field(
         default_factory=lambda: list(DEFAULT_CONTAINER_DISABLED_TOOLSETS)
     )
     block_outbound_send: bool = True
     system_prompt: str = _DEFAULT_CONTAINER_SYSTEM_PROMPT
     # Dedicated @-handle(s) for THIS container (e.g. ["@OneTeam"]). Mirrored
     # from trigger_condition.trigger_tokens for flat caller access.
-    trigger_tokens: List[str] = field(default_factory=list)
+    trigger_tokens: list[str] = field(default_factory=list)
 
 
 # Seamless backward-compatible alias for callers/tests importing CapsuleConfig.
 CapsuleConfig = ContainerConfig
 
 
-def _containers_block(config: Any) -> Dict[str, Any]:
+def _containers_block(config: Any) -> dict[str, Any]:
     """Extract merged ``whatsapp.containers`` + legacy ``whatsapp.capsules`` map.
 
     When both exist for the same JID, canonical ``containers`` takes precedence.
@@ -129,7 +129,7 @@ def _containers_block(config: Any) -> Dict[str, Any]:
     """
     if config is None:
         return {}
-    merged: Dict[str, Any] = {}
+    merged: dict[str, Any] = {}
 
     def _merge(mapping: Any) -> None:
         if isinstance(mapping, dict):
@@ -159,7 +159,7 @@ def _containers_block(config: Any) -> Dict[str, Any]:
 _capsules_block = _containers_block
 
 
-def _parse_trigger_condition(raw: Dict[str, Any]) -> TriggerCondition:
+def _parse_trigger_condition(raw: dict[str, Any]) -> TriggerCondition:
     tc_raw = raw.get("trigger_condition")
     tc = tc_raw if isinstance(tc_raw, dict) else {}
     who = str(tc.get("who") or raw.get("trigger_who") or "members").strip().lower()
@@ -232,10 +232,10 @@ def resolve_container(config: Any, chat_jid: Optional[str]) -> Optional[Containe
     )
 
 
-def list_containers(config: Any) -> List[ContainerConfig]:
+def list_containers(config: Any) -> list[ContainerConfig]:
     """Return all resolved WhatsApp containers from config."""
     containers = _containers_block(config)
-    resolved: List[ContainerConfig] = []
+    resolved: list[ContainerConfig] = []
     for jid in sorted(containers.keys()):
         item = resolve_container(config, jid)
         if item is not None:

@@ -34,7 +34,7 @@ class SourceBinding:
         return asdict(self)
 
     @classmethod
-    def from_json(cls, value: dict[str, Any]) -> "SourceBinding":
+    def from_json(cls, value: dict[str, Any]) -> SourceBinding:
         return cls(**value)
 
 
@@ -59,7 +59,7 @@ class CatalogEntry:
         return asdict(self)
 
     @classmethod
-    def from_json(cls, value: dict[str, Any]) -> "CatalogEntry":
+    def from_json(cls, value: dict[str, Any]) -> CatalogEntry:
         return cls(**value)
 
     def metadata_view(self) -> dict[str, Any]:
@@ -129,7 +129,7 @@ class SourceLibraryMemoryV2:
     relationships: dict[str, dict[str, Any]]
 
     @classmethod
-    def empty(cls) -> "SourceLibraryMemoryV2":
+    def empty(cls) -> SourceLibraryMemoryV2:
         return cls(
             schema_version=2,
             roots={},
@@ -144,7 +144,7 @@ class SourceLibraryMemoryV2:
         return asdict(self)
 
     @classmethod
-    def from_json(cls, value: dict[str, Any]) -> "SourceLibraryMemoryV2":
+    def from_json(cls, value: dict[str, Any]) -> SourceLibraryMemoryV2:
         if not isinstance(value, dict):
             raise ValueError("Source Library memory must be a JSON object.")
         allowed = {

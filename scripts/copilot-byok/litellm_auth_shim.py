@@ -43,6 +43,7 @@ import ipaddress
 import logging
 import os
 import sys
+import tempfile
 import time
 from contextlib import asynccontextmanager
 
@@ -562,13 +563,17 @@ async def _proxy(request: Request) -> Response:
                 import json as _json
                 _peek = _json.loads(body)
                 if _is_gemini_model(_peek.get("model", "")) and _peek.get("tools"):
-                    import time as _time
-                    _cap_path = f"/tmp/hussh_shim_capture_{int(_time.time()*1000)}.json"
-                    with open(_cap_path, "wb") as _f:
-                        _f.write(body)
-                    logger.warning("shim: captured Gemini tools request to %s", _cap_path)
-            except Exception:
-                pass
+                    def write_capture() -> str:
+                        with tempfile.NamedTemporaryFile(
+                            prefix="hussh_shim_capture_", suffix=".json", delete=False
+                        ) as stream:
+                            stream.write(body)
+                            return stream.name
+
+                    captured = await asyncio.to_thread(write_capture)
+                    logger.warning("shim: captured Gemini tools request to %s", captured)
+            except (OSError, ValueError, AttributeError) as exc:
+                logger.warning("shim: could not capture tool request (%s)", type(exc).__name__)
         # Scrub the transcript so LiteLLM's Anthropic empty-content placeholder
         # never enters (or re-enters) the model context. No-op for non-chat
         # bodies; fails open on parse errors. httpx recomputes content-length

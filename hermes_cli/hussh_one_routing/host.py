@@ -122,7 +122,7 @@ def load_at_context(
     result = subprocess.run(
         [_lms(), "load", model, "-c", str(context_length), "-y"],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         check=False,
         timeout=timeout,
     )
@@ -219,7 +219,7 @@ def restart_app(
         # case that matters here; `missing_ok` covers the already-clean case.
         try:
             stale.unlink(missing_ok=True)
-        except OSError as exc:  # noqa: PERF203 - one file, one diagnosis
+        except OSError as exc:
             logger.warning("could not remove stale %s: %s", stale.name, exc)
     subprocess.run(["open", "-a", "LM Studio"], capture_output=True, check=False)
     deadline = time.monotonic() + timeout
@@ -227,7 +227,7 @@ def restart_app(
         try:
             urllib.request.urlopen(f"{base_url}/api/v0/models", timeout=3)
             return
-        except Exception:  # noqa: BLE001
+        except Exception:
             time.sleep(3)
     raise RuntimeError(
         f"LM Studio server did not come back within {timeout}s of restart. "
@@ -282,7 +282,7 @@ def ensure_context(
     probe = current or loaded_context
     try:
         already = probe(model)
-    except Exception:  # noqa: BLE001 - a failed readback just means "load it"
+    except Exception:
         already = None
     if already == context_length:
         return already

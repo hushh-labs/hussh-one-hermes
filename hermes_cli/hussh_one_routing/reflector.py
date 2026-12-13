@@ -107,7 +107,7 @@ def parse_tactics(raw: str, suite: str) -> list:
     text = (raw or "").strip()
     if not text:
         return []
-    fenced = re.search(r"```(?:json)?\s*(.+?)```", text, re.S)
+    fenced = re.search(r"```(?:json)?\s*(.+?)```", text, re.DOTALL)
     if fenced:
         text = fenced.group(1).strip()
     if not text.startswith("{"):
@@ -117,7 +117,7 @@ def parse_tactics(raw: str, suite: str) -> list:
         text = text[brace:]
     try:
         payload = json.loads(text)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("reflector reply was not JSON", exc_info=True)
         return []
 
@@ -175,7 +175,7 @@ def make_reflector(
         )
         try:
             return response.choices[0].message.content
-        except Exception:  # noqa: BLE001
+        except Exception:
             return str(response)
 
     caller = ask or _ask_via_hermes
@@ -186,7 +186,7 @@ def make_reflector(
         prompt = build_prompt(failures, suite, playbook_text)
         try:
             raw = caller(prompt)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             # A reflector that cannot be reached is a round with no new tactics,
             # not a crashed run. The round still reports its held-out score.
             logger.warning("reflector unavailable: %s", exc)

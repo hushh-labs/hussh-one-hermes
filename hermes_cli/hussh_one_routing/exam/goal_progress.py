@@ -66,7 +66,7 @@ def render_action(tool: Optional[str], args: Any) -> str:
         return "(no tool call: the model replied with prose or nothing)"
     try:
         rendered = json.dumps(args, sort_keys=True) if args else "{}"
-    except Exception:  # noqa: BLE001
+    except Exception:
         rendered = str(args)
     if len(rendered) > 600:
         rendered = rendered[:600] + "...(truncated for display)"
@@ -74,7 +74,7 @@ def render_action(tool: Optional[str], args: Any) -> str:
 
 
 def _row_id(model: str, case_id: str) -> str:
-    digest = hashlib.sha256(f"{model}\x1f{case_id}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"{model}\x1f{case_id}".encode()).hexdigest()
     return f"gp-{digest[:10]}"
 
 
@@ -94,7 +94,7 @@ def build_rows(
     for path in artifact_files:
         source = Path(path)
         model = source.stem.replace("corrected_", "").replace("_", "/", 1)
-        for line in source.read_text(encoding="utf-8").splitlines():
+        for line in source.read_text(encoding="utf-8-sig").splitlines():
             if not line.strip():
                 continue
             record = json.loads(line)
@@ -310,7 +310,7 @@ def positive_controls(
     for path in artifact_files:
         source = Path(path)
         model = source.stem.replace("corrected_", "").replace("_", "/", 1)
-        for line in source.read_text(encoding="utf-8").splitlines():
+        for line in source.read_text(encoding="utf-8-sig").splitlines():
             if not line.strip():
                 continue
             record = json.loads(line)
@@ -421,7 +421,7 @@ def report(
 
     if active_jobs is None:
         active_jobs = B.active_cron_job_ids()
-    identity = json.loads(Path(identity_path).read_text(encoding="utf-8"))
+    identity = json.loads(Path(identity_path).read_text(encoding="utf-8-sig"))
     graded = ingest(
         out_dir=Path(out_dir), judge_label=judge_label, seal_path=Path(seal_path)
     )
@@ -563,7 +563,7 @@ def _read_jsonl(path: Path) -> list:
     if not path.exists():
         return []
     rows = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8-sig").splitlines():
         if line.strip():
             try:
                 rows.append(json.loads(line))

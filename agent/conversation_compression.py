@@ -487,13 +487,9 @@ class CompressionCommitFence:
 
     @property
     def deadline_monotonic(self) -> float | None:
-        """Armed deadline (absolute monotonic); the worker's stream consumer stops when the host stops waiting.
+        """Absolute monotonic deadline shared by the host and a worker blocked in a provider stream.
 
-        :meth:`set_total_ceiling_seconds` documents this deadline as "shared by the host and worker", but
-        until #99692 only the host could read it — ``deadline_exceeded`` answers "is it past?" for a caller
-        that is already polling, which is useless to a worker blocked inside a provider stream. Publishing
-        the instant itself lets the worker's stream consumer stop at exactly the moment the host stops
-        waiting (see ``auxiliary_client.aux_stream_deadline``).
+        The worker uses ``auxiliary_client.aux_stream_deadline`` to stop when the host stops waiting.
         """
         return self._deadline
 
@@ -505,7 +501,8 @@ class CompressionCommitFence:
         """Cancel a pending commit (``True``), or block until an active commit finishes (``False``)."""
         with self._lock:
             if not self._commit_started:
-                self.cancellation_reason = self.cancellation_reason or "explicit_interrupt"
+                if cancel_event is not None:
+                    self.cancellation_reason = self.cancellation_reason or "explicit_interrupt"
                 self._cancelled = True
             if cancel_event is not None:
                 cancel_event.set()

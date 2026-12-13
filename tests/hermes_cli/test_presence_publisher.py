@@ -364,7 +364,7 @@ class TestModelAndVersionReaders:
         assert current_model_from_config(cfg) == ""
 
     def test_current_model_reads_the_config_at_call_time(self, monkeypatch):
-        import hermes_cli.config as config
+        from hermes_cli import config
         from hermes_cli.hussh_one_pkm.presence import current_model
 
         pins = iter(["gemma", "qwen"])
@@ -375,7 +375,7 @@ class TestModelAndVersionReaders:
         assert current_model() == "qwen"
 
     def test_a_config_failure_never_blocks_a_heartbeat(self, monkeypatch):
-        import hermes_cli.config as config
+        from hermes_cli import config
         from hermes_cli.hussh_one_pkm.presence import current_model
 
         def _explode():
@@ -417,7 +417,7 @@ class TestBridgeSnapshotCarriesTheModel:
 
     def test_each_push_reads_the_pin_at_that_moment(self, tmp_path, monkeypatch):
         import hermes_cli
-        import hermes_cli.config as config
+        from hermes_cli import config
         from hermes_cli.hussh_one_pkm.bridge import HusshVaultBridge
 
         pins = {"default": "gemma"}
@@ -440,7 +440,7 @@ class TestBridgeSnapshotCarriesTheModel:
         assert snapshot_fn()["current_model"] == "qwen"
 
     def test_a_config_failure_still_produces_a_snapshot(self, tmp_path, monkeypatch):
-        import hermes_cli.config as config
+        from hermes_cli import config
         from hermes_cli.hussh_one_pkm.bridge import HusshVaultBridge
 
         def _explode():

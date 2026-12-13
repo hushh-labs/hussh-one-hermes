@@ -49,7 +49,7 @@ def test_mixed_dangling_batch_uses_truthful_per_call_wording():
     }
     out = strip_dangling_tool_call_tail([_user("hi"), assistant])
 
-    read_result, write_result = out[-2:]
+    read_result, write_result = [row for row in out if row["role"] == "tool"]
     assert read_result["effect_disposition"] == "none"
     assert "no effect" in read_result["content"].lower()
     assert "unknown" not in read_result["content"].lower()

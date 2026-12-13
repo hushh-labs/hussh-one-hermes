@@ -238,7 +238,7 @@ class TestMaybePersistToolResult:
 
     def test_sensitive_result_never_spills_plaintext(self):
         content = "owner-private-canary" * 5_000
-        with patch("tools.tool_result_storage._write_to_spillover") as writer:
+        with patch("tools.results._write_to_spillover") as writer:
             result = maybe_persist_tool_result(
                 content=content,
                 tool_name="read_my_pkm",

@@ -31,6 +31,8 @@ class OptionalEnvVars(dict):
             entries = fill()
         finally:
             _FILLING.active = False
+        if entries is None:  # Discovery unavailable. Leave the fill armed for the next read.
+            return
         with _FILL_LOCK:
             if self._fill is not fill:
                 return  # another reader published first

@@ -72,7 +72,7 @@ class EncryptedPkmReplica:
         if not self.state_path.exists():
             return 0
         try:
-            payload = json.loads(self.state_path.read_text(encoding="utf-8"))
+            payload = json.loads(self.state_path.read_text(encoding="utf-8-sig"))
             return max(0, int(payload.get("cursor") or 0))
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
             return 0

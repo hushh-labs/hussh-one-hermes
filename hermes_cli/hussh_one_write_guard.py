@@ -36,7 +36,7 @@ from __future__ import annotations
 import ast
 import json
 import logging
-import shutil
+from hermes_platform.resolver import locate_command
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -174,7 +174,7 @@ def _via_subprocess(
     window this guard exists to close.
     """
     binary = argv[0]
-    if not shutil.which(binary):
+    if not locate_command(binary).found:
         return _skipped(f"{binary} not installed")
     with tempfile.NamedTemporaryFile(
         "w", suffix=suffix, delete=False, encoding="utf-8"
@@ -185,7 +185,7 @@ def _via_subprocess(
         proc = subprocess.run(
             [*argv, temp_path],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=VALIDATE_TIMEOUT_S,
             check=False,
         )
@@ -314,7 +314,7 @@ def scan_paths(paths: list[Path | str]) -> list[tuple[str, Verdict]]:
     for raw in paths:
         path = Path(raw)
         try:
-            content = path.read_text(encoding="utf-8")
+            content = path.read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as exc:
             results.append((str(path), _skipped(f"unreadable: {type(exc).__name__}")))
             continue

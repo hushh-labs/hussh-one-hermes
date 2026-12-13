@@ -114,3 +114,24 @@ class TestModelRouteIdentity:
         assert "base_url" not in model
         assert "api_mode" not in model
         assert "api_key" not in model
+
+    @pytest.mark.parametrize("target", ["custom", "private"])
+    def test_local_switch_preserves_an_explicit_destination(self, target):
+        from hermes_cli.route_identity import drop_stale_model_route
+
+        url = "http://127.0.0.1:1234/v1"
+        route = {"provider": "lmstudio", "base_url": url, "api_mode": "chat_completions"}
+        config = {"providers": {"private": {"base_url": url}}}
+        assert drop_stale_model_route(route, target, config) == ({}, False)
+        assert route["base_url"] == url
+        assert route["api_mode"] == "chat_completions"
+
+    @pytest.mark.parametrize("url", ["http://localhost:11434/v1", "http://[::1]:11434/v1"])
+    def test_offline_cloud_switch_does_not_inherit_local_runtime(self, url):
+        from hermes_cli.route_identity import drop_stale_model_route
+
+        route = {"provider": "ollama", "base_url": url, "api_mode": "chat_completions"}
+        removed, unknown = drop_stale_model_route(route, "gemini", {})
+        assert removed == {"base_url": url, "api_mode": "chat_completions"}
+        assert not unknown
+        assert route == {"provider": "ollama"}

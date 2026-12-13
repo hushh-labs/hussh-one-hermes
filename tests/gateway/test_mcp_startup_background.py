@@ -2,48 +2,35 @@
 # SPDX-License-Identifier: Apache-2.0
 """Gateway MCP discovery must never block channel startup."""
 
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
 from gateway import run as gateway_run
+from gateway.run_bootstrap import _start_gateway_run_runner
 
 
-class _Future:
-    def __init__(self):
-        self.callback = None
+@pytest.mark.asyncio
+async def test_gateway_mcp_discovery_is_started_without_awaiting(monkeypatch):
+    """The listener starts even while optional discovery is still pending."""
+    started = asyncio.Event()
+    release = asyncio.Event()
 
-    def add_done_callback(self, callback):
-        self.callback = callback
+    async def discover(config):
+        assert config is runner.config
+        started.set()
+        await release.wait()
 
-    def result(self):
-        return None
+    async def start():
+        await asyncio.wait_for(started.wait(), timeout=5)
+        assert not runner._mcp_discovery_task.done()
+        return True
 
-
-class _Loop:
-    def __init__(self, future):
-        self.future = future
-        self.calls = []
-
-    def run_in_executor(self, executor, function):
-        self.calls.append((executor, function))
-        return self.future
-
-
-def test_gateway_mcp_discovery_is_started_without_awaiting(monkeypatch):
-    """A slow optional MCP server cannot delay the listener bind path."""
-    from tools import mcp_tool
-
-    future = _Future()
-    loop = _Loop(future)
-    discovered = []
-
-    def discover():
-        discovered.append(True)
-
-    monkeypatch.setattr(mcp_tool, "discover_mcp_tools", discover)
-
-    gateway_run._start_background_gateway_mcp_discovery(loop)
-
-    assert loop.calls == [(None, discover)]
-    assert future.callback is not None
-    assert discovered == []
-
-    future.callback(future)
-    assert discovered == []
+    runner = SimpleNamespace(config=object(), start=start, should_exit_cleanly=False, _running=True)
+    monkeypatch.setattr(gateway_run, "_discover_gateway_mcp_tools", discover)
+    try:
+        assert await asyncio.wait_for(_start_gateway_run_runner(runner, [False]), timeout=10) is None
+    finally:
+        release.set()
+        await runner._mcp_discovery_task

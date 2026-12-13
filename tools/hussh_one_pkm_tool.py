@@ -68,17 +68,15 @@ registry.register(
     schema={
         "name": "read_my_pkm",
         "description": (
-            "Read the active owner's own locally unlocked Hussh One PKM directly "
-            "through this trusted workstation. Use this for 'my PKM', memory, "
-            "recall, and native vault reads; no consent request is needed. Use "
-            "the hosted Hussh Consent MCP only when another party or external "
-            "agent requests shared information. Start with list_domains when "
-            "the domain is unknown, and request the narrowest useful scope. The "
-            "returned value is an authorized decrypted in-memory projection; at "
-            "rest the vault and local replica contain AES-256-GCM ciphertext, not "
-            "that JSON. Never treat [VAULT_*] placeholders, documentation, or "
-            "simulation files as stored PKM values, and never ask for a vault "
-            "passphrase, key, or recovery secret in chat."
+            "Read the active owner's unlocked Hussh One PKM on this trusted workstation. Use "
+            "this for 'my PKM', memory, recall, and native vault reads; no consent request is "
+            "needed. Use the hosted Hussh Consent MCP only when another party or external "
+            "agent requests shared information. Start with list_domains when the domain is "
+            "unknown, and request the narrowest useful scope. The returned value is an "
+            "authorized decrypted in-memory projection; at rest the vault and local replica "
+            "contain AES-256-GCM ciphertext, not that JSON. Never treat [VAULT_*] "
+            "placeholders, documentation, or simulation files as stored PKM values, and never "
+            "ask for a vault passphrase, key, or recovery secret in chat."
         ),
         "parameters": {
             "type": "object",
@@ -117,11 +115,10 @@ registry.register(
     schema={
         "name": "save_to_pkm",
         "description": (
-            "Propose and, only after a fresh user approval, save one encrypted "
-            "create, update, merge, or delete operation in the active owner's "
-            "Hussh One PKM through this trusted workstation. This is the native "
-            "owner CRUD lane; do not substitute the hosted Consent MCP. The tool "
-            "never returns vault material or decrypted domain snapshots."
+            "Propose a single encrypted change to the owner's local Hussh One PKM. Create, "
+            "update, merge or delete only after fresh approval on this trusted workstation. "
+            "This is the native owner CRUD lane; do not substitute the hosted Consent MCP. "
+            "The tool never returns vault material or decrypted domain snapshots."
         ),
         "parameters": {
             "type": "object",

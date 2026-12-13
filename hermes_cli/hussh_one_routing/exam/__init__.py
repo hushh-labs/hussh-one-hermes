@@ -27,14 +27,14 @@ from __future__ import annotations
 
 __all__ = [
     "COMPACTED",
+    "FAIL",
     "HARNESS",
+    "PASS",
+    "SKIP",
     "SUITES",
     "Case",
     "Outcome",
     "Verdict",
-    "PASS",
-    "FAIL",
-    "SKIP",
 ]
 
 from .model import (

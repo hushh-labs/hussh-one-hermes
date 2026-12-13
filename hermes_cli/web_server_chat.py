@@ -451,7 +451,7 @@ def _ws_close_reason(text: str) -> str:
 
 
 async def _ws_reject_after_accept(ws: WebSocket, code: int, reason: str = "") -> None:
-    """Refuse an upgrade with a close code the BROWSER can actually read.
+    """Reject the upgrade unless a local dashboard needs a readable close code.
 
     Closing a WebSocket *before* ``accept()`` does not deliver a close frame:
     the ASGI server fails the HTTP upgrade instead (uvicorn answers 403), and
@@ -460,13 +460,28 @@ async def _ws_reject_after_accept(ws: WebSocket, code: int, reason: str = "") ->
     indistinguishable from a dropped network, so a tab holding a dead
     credential retries forever instead of being told to reload.
 
-    Accepting the upgrade and immediately closing it delivers the real code.
-    No application frame is ever sent or read on this path.
+    Only legacy loopback dashboard routes recover from a readable code.
+    Ticketed and remote sockets still fail before upgrade. No application
+    frame is ever sent or read on this path.
 
     Call this ONLY after the Host/Origin and peer gates have already passed.
     An off-origin caller must keep getting the opaque handshake failure, or
     the readable close code becomes a credential oracle.
     """
+    from hermes_cli.web_server import app
+    from hermes_cli.web_server_surface import surface
+
+    # Only legacy dashboard tabs use a readable close frame to recover a
+    # stale credential. Gateway and ticketed sockets must reject the upgrade.
+    legacy = (
+        surface(app.state) == "dashboard"
+        and _ws_auth_mode() == "loopback"
+        and (ws.url.path in {"/api/pty", "/api/console"}
+             or (ws.url.path in {"/api/ws", "/api/events", "/api/pub"} and ws.query_params.get("token")))
+    )
+    if not legacy:
+        await ws.close(code=code, reason=_ws_close_reason(reason))
+        return
     offered = {
         value.strip()
         for value in str(ws.headers.get("sec-websocket-protocol", "") or "").split(",")

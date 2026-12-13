@@ -128,7 +128,6 @@ class TestOnlyHeldOutGainCounts:
         return [_Case(f"c{i}") for i in range(30)]
 
     def test_a_real_gain_is_recorded_as_improvement(self, home):
-        state = {"round": 0}
 
         def answer(case, text):
             # Fails until the playbook is non-empty, then passes.
@@ -137,7 +136,7 @@ class TestOnlyHeldOutGainCounts:
         def reflect(failures, text):
             return [pb.Bullet(text=SPECIFIC, case_id="c1", suite="file_edit")]
 
-        result, book = L.run_round(
+        result, _book = L.run_round(
             model="m", suite="file_edit", cases=self._cases(),
             answer=answer, reflect=reflect,
         )
@@ -162,7 +161,7 @@ class TestOnlyHeldOutGainCounts:
         assert L.MIN_MEANINGFUL_GAIN > 0
 
     def test_nothing_to_learn_from_is_a_clean_outcome(self, home):
-        result, book = L.run_round(
+        result, _book = L.run_round(
             model="m", suite="file_edit", cases=[_Case(f"c{i}") for i in range(20)],
             answer=lambda c, t: verdict(c.case_id, ok=True),
             reflect=lambda f, t: pytest.fail("reflector must not be called"),
@@ -318,7 +317,7 @@ class TestTheLoopHasItsOwnNegativeControl:
 
 class TestPersistenceAcrossRounds:
     def test_the_playbook_survives_a_round(self, home):
-        result, book = L.run_round(
+        _result, _book = L.run_round(
             model="m", suite="file_edit",
             cases=[_Case(f"c{i}") for i in range(30)],
             answer=lambda c, t: verdict(c.case_id, ok=bool(t.strip())),

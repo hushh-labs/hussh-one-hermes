@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-import resource
 import signal
 import socket
 import subprocess
@@ -46,12 +45,16 @@ def _log(message: str) -> None:
 
 
 def _raise_nofile_limit() -> None:
+    if os.name != "posix":
+        return
+    import resource
+
     try:
         soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
         target = NOFILE_LIMIT if hard == resource.RLIM_INFINITY else min(NOFILE_LIMIT, hard)
         if soft < target:
             resource.setrlimit(resource.RLIMIT_NOFILE, (target, hard))
-    except Exception:  # noqa: BLE001 - a limit failure must not prevent recovery
+    except Exception:
         pass
 
 
@@ -74,7 +77,7 @@ def _tree_snapshot(root_pid: int) -> tuple[int, tuple[str, ...]]:
         output = subprocess.check_output(
             ["ps", "-axo", "pid=,ppid=,rss=,command="], text=True, timeout=4
         )
-    except Exception:  # noqa: BLE001
+    except Exception:
         return 0, ()
     children: dict[int, list[int]] = {}
     processes: dict[int, tuple[int, str]] = {}
@@ -152,7 +155,7 @@ def _terminate_child() -> None:
         child.wait()
     except ProcessLookupError:
         pass
-    except Exception:  # noqa: BLE001
+    except Exception:
         _log("[dashboard-watchdog] could not stop child\n" + traceback.format_exc())
     finally:
         _child = None
@@ -252,7 +255,7 @@ def main() -> int:
                 over_cap_since = None
                 last_memory_action = None
             time.sleep(INTERVAL)
-        except Exception:  # noqa: BLE001 - watchdog must survive inspection failures
+        except Exception:
             _log("[dashboard-watchdog] loop error\n" + traceback.format_exc())
             time.sleep(INTERVAL)
 

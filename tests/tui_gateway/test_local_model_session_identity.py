@@ -156,6 +156,7 @@ def test_session_info_recovers_identity_from_the_owning_profile(tmp_path, monkey
         assert get_hermes_home() == secondary
     assert get_hermes_home() == launch
     # Remote compute metadata remains authoritative; never reinterpret it using local profiles.
+    session["_compute_host_active"] = True
     session["_metadata_mirror"] = {"model": "remote-model", "provider": "custom:remote-route"}
     assert server._session_info(agent, session)["provider"] == "custom:remote-route"
 
