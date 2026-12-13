@@ -42,6 +42,12 @@ starting approval or refreshing a session. A Mac linked before project isolation
 needs a same-account reconnect. Keep its local vault and files in place.
 UAT and production retain their existing configuration.
 
+The direct Puppy relay reports the active context window for each matching
+loaded LM Studio instance in the sealed model catalog. The pod uses this
+capacity to fit the current conversation. A missing observation leaves the
+pod's fallback in effect. The relay never substitutes the maximum advertised
+window or sends prompts through the device heartbeat.
+
 ## How it works
 
 - `hermes_cli/hussh_one_pkm/client.py` owns Authorization Code + PKCE, Firebase

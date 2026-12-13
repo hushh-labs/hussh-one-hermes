@@ -70,6 +70,25 @@ def _capabilities(value: dict[str, Any] | None) -> dict[str, bool]:
     return declared
 
 
+def _loaded_context_tokens(entries: list[Any], models: list[str]) -> dict[str, int]:
+    """Use the active instance's window, never a model's theoretical maximum."""
+    result = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("key") not in models:
+            continue
+        instances = entry.get("loaded_instances")
+        if not isinstance(instances, list):
+            continue
+        for instance in instances:
+            if not isinstance(instance, dict) or instance.get("id") != entry["key"]:
+                continue
+            config = instance.get("config")
+            tokens = config.get("context_length") if isinstance(config, dict) else None
+            if type(tokens) is int and 0 < tokens <= 1_048_576:
+                result[entry["key"]] = tokens
+    return result
+
+
 def _reportable_model(value: Any) -> str:
     """A model id the wire may carry: bounded, no scheme, no path, no whitespace.
 
@@ -308,6 +327,7 @@ class PuppyInferenceRelay:
         """
         observed_at = int(time.time() * 1000)
         models: list[str] = []
+        native_entries: Any = None
         try:
             headers = (
                 {"Authorization": f"Bearer {self.model_api_key}"}
@@ -379,6 +399,10 @@ class PuppyInferenceRelay:
             "status": "available" if models else "unavailable",
             "defaultModel": default_model,
             "models": [{"id": model_id} for model_id in models],
+            # Sealed, per-link capacity metadata. Selection still binds only the model IDs.
+            "loadedContextTokens": _loaded_context_tokens(
+                native_entries if isinstance(native_entries, list) else [], models
+            ),
             "catalogVersion": version,
             "observedAt": observed_at,
         }

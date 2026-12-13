@@ -572,7 +572,14 @@ async def test_remote_catalog_and_selected_turn_use_only_fresh_local_models(monk
             if method == "GET":
                 if url.endswith("/api/v1/models"):
                     return _Stream([json_module.dumps({"models": [
-                        {"key": item["id"], "type": "embedding" if item["id"].startswith("text-embedding") else "llm"}
+                        {
+                            "key": item["id"],
+                            "type": "embedding" if item["id"].startswith("text-embedding") else "llm",
+                            "max_context_length": 1048576,
+                            "loaded_instances": [] if item["id"].startswith("gemma") else [
+                                {"id": item["id"], "config": {"context_length": 128217}},
+                            ],
+                        }
                         for item in self.inventory
                     ]})])
                 return _Stream([json_module.dumps({"data": self.inventory})])
@@ -589,6 +596,7 @@ async def test_remote_catalog_and_selected_turn_use_only_fresh_local_models(monk
     assert [item["id"] for item in catalog["models"]] == [
         "gemma-3-27b-it", "qwen3-30b-a3b-mlx",
     ]
+    assert catalog["loadedContextTokens"] == {"qwen3-30b-a3b-mlx": 128217}
     assert len(catalog["catalogVersion"]) == 64
     assert _ENDPOINT not in json_module.dumps(catalog)
     socket = _Socket()
