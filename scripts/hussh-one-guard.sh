@@ -72,7 +72,7 @@ if [[ -x "scripts/run_tests.sh" ]]; then
     tests/plugins/test_hussh_whatsapp_archive.py \
     tests/tools/test_hussh_consent_mcp_custody.py \
     tests/tui_gateway/test_hussh_one_tui_gateway.py \
-    tests/run_agent/test_hussh_one_vault_boundary.py \
+    tests/agent/test_hussh_one_vault_boundary.py \
     tests/persistence_sqlite/core/test_owner_private_transcript_migration.py \
     tests/gateway/test_telegram_format.py \
     tests/agent/test_tool_guardrails.py \
@@ -102,7 +102,7 @@ else
     tests/plugins/test_hussh_whatsapp_archive.py \
     tests/tools/test_hussh_consent_mcp_custody.py \
     tests/tui_gateway/test_hussh_one_tui_gateway.py \
-    tests/run_agent/test_hussh_one_vault_boundary.py \
+    tests/agent/test_hussh_one_vault_boundary.py \
     tests/persistence_sqlite/core/test_owner_private_transcript_migration.py \
     tests/gateway/test_telegram_format.py \
     tests/agent/test_tool_guardrails.py \
