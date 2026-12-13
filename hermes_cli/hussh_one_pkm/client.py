@@ -275,10 +275,9 @@ class HusshIdentityClient:
             )
         return key
 
-    def public_key_b64(self) -> str:
+    def public_key_b64(self, *, non_interactive: bool = False) -> str:
         public_der = (
-            self
-            ._device_private_key()
+            self._device_private_key(non_interactive=non_interactive)
             .public_key()
             .public_bytes(
                 serialization.Encoding.DER,
@@ -821,13 +820,13 @@ class HusshIdentityClient:
         try:
             response = self.http.post(
                 f"{state.api_base}/api/account/trusted-devices/{state.device_id}/puppy-model-selection/ack",
-                headers=self.auth_headers(),
+                headers=self.auth_headers(non_interactive=True),
                 json={
                     "id": statement["id"],
                     "version": statement["version"],
                     "result": statement["result"],
                     "reason": statement["reason"],
-                    "proof": self.sign(payload),
+                    "proof": self.sign(payload, non_interactive=True),
                 },
             )
         except Exception:

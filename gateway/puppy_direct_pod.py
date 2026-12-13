@@ -38,6 +38,7 @@ from websockets.exceptions import ConnectionClosed
 
 from gateway.puppy_inference_relay import PuppyInferenceRelay, _MAX_FRAME_BYTES, _relay_tls, _reportable_model, profile_model_options
 from hermes_cli.hussh_one_pkm.client import HusshIdentityClient, HusshIdentityError
+from hermes_cli.hussh_one_pkm.keychain import KeychainInteractionRequiredError
 
 if TYPE_CHECKING:
     from hermes_cli.hussh_one_pkm.presence import PresencePublisher
@@ -416,7 +417,11 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
     state = identity.read_state()
     if state is None:
         raise DirectPodRefused("Connect this trusted device first")
-    headers = identity.auth_headers()
+    # A background activation must never open Keychain, create a new identity
+    # or wake the pod when the existing signing key is unavailable.
+    headers = identity.auth_headers(non_interactive=True)
+    device_public_key = identity.public_key_b64(non_interactive=True)
+    check_running()
     endpoint = admission_response(
         "endpoint", lambda: identity.http.get(
             f"{state.api_base}/api/one/personal-agent/endpoint", headers=headers
@@ -448,7 +453,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
         device_id=state.device_id,
         environment=state.environment,
     )
-    if binding.get("subject_public_key") != identity.public_key_b64():
+    if binding.get("subject_public_key") != device_public_key:
         raise DirectPodRefused("Puppy binding names another device key")
     signature = str(issued.get("signature") or "")
     _verify_hub_signature(binding, signature, keys)
@@ -495,7 +500,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
                 "signature": signature,
                 "challengeId": challenge["challengeId"],
                 "nonce": challenge["nonce"],
-                "proof": identity.sign(expected_payload),
+                "proof": identity.sign(expected_payload, non_interactive=True),
                 "epoch": challenge["epoch"],
             },
         )
@@ -1014,7 +1019,8 @@ class PuppyDirectPodRelay:
                     # Error messages and request objects can contain tokens or
                     # private endpoints. Emit only bounded transport categories.
                     reason = (
-                        "timeout" if isinstance(exc, (TimeoutError, TimeoutException))
+                        "keychain_approval_required" if isinstance(exc, KeychainInteractionRequiredError)
+                        else "timeout" if isinstance(exc, (TimeoutError, TimeoutException))
                         else "transport" if isinstance(exc, (TransportError, ConnectionClosed))
                         else "unexpected"
                     )

@@ -48,6 +48,14 @@ capacity to fit the current conversation. A missing observation leaves the
 pod's fallback in effect. The relay never substitutes the maximum advertised
 window or sends prompts through the device heartbeat.
 
+On Dev the relay keeps the selected model loaded while the Mac is awake.
+Set `hussh_one.puppy.keep_model_loaded` to `false` to use LM Studio's normal
+idle policy. The relay does not prevent Mac sleep or send prompts to keep
+the sandbox running. Background admission and model acknowledgements read
+Keychain without prompting. If macOS requires approval for the login or the
+separate device signing key, authorize access from the connected profile
+before retrying. Keep the existing trusted device and its signing key.
+
 ## How it works
 
 - `hermes_cli/hussh_one_pkm/client.py` owns Authorization Code + PKCE, Firebase

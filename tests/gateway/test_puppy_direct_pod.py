@@ -278,9 +278,19 @@ def test_remote_model_ack_signs_exact_owner_device_and_pod_statement(tmp_path: P
         client, "read_state",
         lambda: SimpleNamespace(api_base="https://hub.example", device_id="device-1"),
     )
-    monkeypatch.setattr(client, "auth_headers", lambda: {"Authorization": "Bearer memory-only"})
+    def auth_headers(*, non_interactive):
+        assert non_interactive is True
+        return {"Authorization": "Bearer memory-only"}
+
     signed = []
-    monkeypatch.setattr(client, "sign", lambda payload: signed.append(payload) or "device-proof")
+
+    def sign(payload, *, non_interactive):
+        assert non_interactive is True
+        signed.append(payload)
+        return "device-proof"
+
+    monkeypatch.setattr(client, "auth_headers", auth_headers)
+    monkeypatch.setattr(client, "sign", sign)
     statement = {
         "purpose": "puppy-model-selection-ack-v1", "id": "command-1", "version": 1,
         "ownerId": "user-1", "deviceId": "device-1", "hushhId": "owner-1",
@@ -400,13 +410,16 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
                 environment="dev",
             )
 
-        def auth_headers(self):
+        def auth_headers(self, *, non_interactive):
+            assert non_interactive is True
             return {"Authorization": "Bearer test-owner-token"}
 
-        def public_key_b64(self):
+        def public_key_b64(self, *, non_interactive):
+            assert non_interactive is True
             return "device-public-key"
 
-        def sign(self, message):
+        def sign(self, message, *, non_interactive):
+            assert non_interactive is True
             self.signed = message
             return "device-signature"
 
@@ -850,7 +863,8 @@ async def test_profile_stop_retains_lock_until_blocked_admission_settles(
     monkeypatch.setattr(HusshIdentityClient, "read_state", lambda self: SimpleNamespace(
         environment="dev", api_base="https://hub.example", user_id="fixture-owner", device_id="fixture-device",
     ))
-    monkeypatch.setattr(HusshIdentityClient, "auth_headers", lambda self: {})
+    monkeypatch.setattr(HusshIdentityClient, "auth_headers", lambda self, *, non_interactive: {})
+    monkeypatch.setattr(HusshIdentityClient, "public_key_b64", lambda self, *, non_interactive: "device-public-key")
     monkeypatch.setattr(PuppyDirectPodRelay, "_wait_for_activation", wait_for_activation)
     monkeypatch.setattr(PuppyDirectPodRelay, "_report_presence", report_presence)
     task = asyncio.create_task(run_profile_direct_relay())
