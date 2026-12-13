@@ -50,7 +50,9 @@ def normalize_route_base_url(base_url: Any) -> str:
     return normalized
 
 
-def provider_owns_route(provider: Any, base_url: Any, config: Any = None) -> Optional[bool]:
+def provider_owns_route(
+    provider: Any, base_url: Any, config: Any = None, *, previous_provider: Any = None,
+) -> Optional[bool]:
     """Whether ``model.base_url`` is *provider*'s own endpoint.
 
     ``True``: the host is the provider's registry/plugin endpoint or the endpoint of a
@@ -86,6 +88,15 @@ def provider_owns_route(provider: Any, base_url: Any, config: Any = None) -> Opt
     pdef = get_provider(canonical, allow_network=False)
     if pdef is not None and pdef.base_url and base_url_hostname(pdef.base_url) == host:
         return True
+    # Honor explicitly configured destinations first. When changing away from
+    # a local runtime, its loopback endpoint is not a generic provider proxy,
+    # even if the offline catalog lacks the new provider.
+    previous = str(previous_provider or "").strip().lower()
+    if previous in {"lmstudio", "ollama"} and previous != canonical:
+        from hermes_cli.auth import is_actual_local_base_url
+
+        if is_actual_local_base_url(str(base_url)):
+            return False
     if pdef is None and user_pdef is None:
         return True
     from agent.model_metadata import _infer_provider_from_url
@@ -126,17 +137,9 @@ def drop_stale_model_route(model_cfg: Any, provider: Any, config: Any = None) ->
     if not isinstance(model_cfg, dict):
         return {}, False
     base_url = str(model_cfg.get("base_url") or "").strip()
-    owned = provider_owns_route(provider, base_url, config) if base_url else False
-    previous = str(model_cfg.get("provider") or "").strip().lower()
-    if base_url and previous in {"lmstudio", "ollama"}:
-        # The offline provider catalog may not recognize a cloud destination.
-        # A previous local runtime's loopback address is not its endpoint.
-        from hermes_cli.auth import is_actual_local_base_url
-        from hermes_cli.providers import normalize_provider
-
-        target = normalize_provider(str(provider or "").strip().lower())
-        if target not in {"custom", "local", previous} and not target.startswith("custom:") and is_actual_local_base_url(base_url):
-            owned = False
+    owned = provider_owns_route(
+        provider, base_url, config, previous_provider=model_cfg.get("provider"),
+    ) if base_url else False
     if owned:
         return {}, False
     if owned is None:

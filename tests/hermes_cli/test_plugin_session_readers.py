@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Hushh Labs
+# SPDX-License-Identifier: Apache-2.0
 """Plugin readers expose neither session identifiers nor writable training records."""
 from contextvars import Context
 
