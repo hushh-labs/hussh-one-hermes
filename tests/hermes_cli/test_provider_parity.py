@@ -99,6 +99,26 @@ def test_each_provider_lands_on_the_tab_its_auth_type_dictates():
             assert d.slug in accounts, f"{d.slug} (accounts tab) missing from /api/providers/oauth"
 
 
+def test_vertex_claude_uses_external_adc_without_exposing_credentials(monkeypatch, tmp_path):
+    def card():
+        data = client.get("/api/providers/oauth", headers=HEADERS).json()
+        return next(row for row in data["providers"] if row["id"] == "google-vertex-claude")
+
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path))
+    monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "routing-only")
+    row = card()
+    assert row["flow"] == "external" and not row["disconnectable"]
+    assert row["cli_command"] == "gcloud auth application-default login"
+    assert not row["status"]["logged_in"]
+    (tmp_path / "application_default_credentials.json").write_text('{"marker": "private-fixture"}')
+    row = card()
+    assert row["status"]["logged_in"] and "private-fixture" not in str(row)
+    assert str(tmp_path) not in str(row)
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "missing.json"))
+    assert not card()["status"]["logged_in"]
+
+
 def test_shared_api_key_preserves_each_provider_profile():
     """One env var must not collapse distinct built-in provider routes."""
     data = client.get("/api/env", headers=HEADERS).json()
