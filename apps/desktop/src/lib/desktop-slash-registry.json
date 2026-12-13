@@ -21,7 +21,7 @@
   "/context": null,
   "/copy": "terminal",
   "/cron": "terminal",
-  "/cron-status": null,
+  "/cron-status": "messaging",
   "/ctx": null,
   "/curator": "advanced",
   "/debug": null,
