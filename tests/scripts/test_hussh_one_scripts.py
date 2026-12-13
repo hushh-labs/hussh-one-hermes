@@ -176,14 +176,16 @@ def test_each_main_push_runs_the_fresh_hussh_one_sync_verification():
     assert "git remote set-url --push upstream DISABLED" in workflow
     assert 'scripts/hussh-one-upstream-update.sh --check' in workflow
     assert "scripts/hussh-one-guard.sh" in workflow
-    assert "pnpm@12.15.0" in workflow
-    assert "build:webapp" in workflow
-    # The guard runs `rg` and delegates tests to scripts/run_tests.sh, which
-    # intentionally requires a project virtualenv with pytest. CI must create
-    # those prerequisites instead of relying on runner-global tools.
+    assert "ref: ${{ github.sha }}" in workflow
     assert "apt-get install --yes ripgrep" in workflow
-    assert "python -m venv .venv" in workflow
-    assert '.venv/bin/python -m pip install -e ".[all]" --group dev' in workflow
+    # Project tooling installs the locked interpreter, pytest and pnpm together.
+    # Plain pip cannot resolve the browser-harness Pillow pin.
+    assert "uses: ./.github/actions/setup-pm" in workflow
+    assert "toolchain: all" in workflow
+    assert "test-environment: 'true'" in workflow
+    assert "pnpm install --frozen-lockfile" in workflow
+    assert "pnpm --dir apps/desktop run build:webapp" in workflow
+    assert "pip install" not in workflow
 
 
 def test_hussh_doctor_accepts_native_lmstudio_provider_choice():

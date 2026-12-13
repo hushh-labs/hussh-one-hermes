@@ -21,22 +21,12 @@ jobs:
       - name: Check out the canonical Hussh One trunk
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 0
-
-      - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: "3.14"
-
-      - name: Set up Node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "26"
 
       - name: Re-establish the Hussh One remote contract
         run: |
-          git switch main || git switch --track -c main origin/main
+          git switch -c main "$GITHUB_SHA"
           # actions/checkout retains an authenticated origin URL. Normalize it
           # before asserting the product contract, so CI verifies the same
           # public Hussh One remote local installs use.
@@ -47,19 +37,24 @@ jobs:
           git remote set-url --push upstream DISABLED
           test "$(git remote get-url --push upstream)" = "DISABLED"
 
+      # Use the same locked toolchain as the PR checks. Plain pip ignores
+      # the project's Pillow override for browser-harness.
+      - name: Set up locked Python, Node and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "parallel-web", "keychain"]'
+          test-environment: 'true'
+
       - name: Build a clean runtime
         run: |
           sudo apt-get update
           sudo apt-get install --yes ripgrep
-          python -m venv .venv
-          .venv/bin/python -m pip install --upgrade pip
-          .venv/bin/python -m pip install -e ".[all]" --group dev
-          corepack enable
-          corepack pnpm@12.15.0 install --frozen-lockfile
-          corepack pnpm@12.15.0 --filter @hermes/ink run build
-          corepack pnpm@12.15.0 --filter hermes-tui run build
-          corepack pnpm@12.15.0 --filter web run build
-          corepack pnpm@12.15.0 --filter @hermes/desktop run build:webapp
+          pnpm install --frozen-lockfile
+          pnpm --dir ui-tui/packages/hermes-ink run build
+          pnpm --dir ui-tui run build
+          pnpm --dir web run build
+          pnpm --dir apps/desktop run build:webapp
 
       - name: Verify the Hussh overlay end to end
         env:
