@@ -164,7 +164,7 @@ class Playbook:
 _VAGUE = re.compile(
     r"^\W*(be |try to |make sure to |remember to |always |never )?"
     r"(careful|accurate|correct|precise|thorough|mindful|attentive)\W*$",
-    re.I,
+    re.IGNORECASE,
 )
 
 _MIN_BULLET_CHARS = 25
@@ -217,8 +217,8 @@ def load(model: str, suite: str) -> Playbook:
     if not path.exists():
         return Playbook(model=model, suite=suite)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:
         logger.warning("unreadable playbook at %s; starting fresh", path)
         return Playbook(model=model, suite=suite)
     return Playbook(
@@ -228,6 +228,18 @@ def load(model: str, suite: str) -> Playbook:
         bullets=[Bullet(**b) for b in payload.get("bullets", [])],
         history=payload.get("history", []),
     )
+
+
+def active_tactics(model: str, suite: str) -> tuple[str, ...]:
+    """Read active text only for one model and suite in the current profile."""
+    model = model.strip()
+    if not model or model_slug(model) in {".", ".."} or not re.fullmatch(r"[a-z0-9_]+", suite):
+        return ()
+    book = load(model, suite)
+    # Two model ids can normalize to the same directory. Never share instructions.
+    if (book.model, book.suite) != (model, suite):
+        return ()
+    return tuple(b.text for b in book.active_bullets)
 
 
 def save(playbook: Playbook) -> Path:
