@@ -57,6 +57,14 @@ If a skill is missing from this list but present in the repo, the catalog is reg
 | [`email-inbox-triage`](../user-guide/skills/bundled/email/email-email-inbox-triage.md) | Triage an inbox: prioritize threads, draft replies safely. | `email/email-inbox-triage` |
 | [`himalaya`](../user-guide/skills/bundled/email/email-himalaya.md) | Himalaya CLI: IMAP/SMTP email from terminal. | `email/himalaya` |
 
+## mcp
+
+| Skill | Description | Path |
+|-------|-------------|------|
+| [`hussh-consent-mcp-workflow`](../user-guide/skills/bundled/mcp/mcp-hussh-consent-mcp-workflow.md) | Request and consume consented information through Hussh MCP. | `mcp/hussh-consent-mcp-workflow` |
+| [`hussh-one-pkm-kyc-engine`](../user-guide/skills/bundled/mcp/mcp-hussh-one-pkm-kyc-engine.md) | Execute cross-form KYC/KYB onboarding via Hussh One PKM. | `mcp/hussh-one-pkm-kyc-engine` |
+| [`hussh-one-pkm-vault-operations`](../user-guide/skills/bundled/mcp/mcp-hussh-one-pkm-vault-operations.md) | Inspect, unlock, and operate the Hussh One local PKM vault. | `mcp/hussh-one-pkm-vault-operations` |
+
 ## media
 
 | Skill | Description | Path |

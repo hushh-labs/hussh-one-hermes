@@ -301,7 +301,7 @@ COMMAND_REGISTRY: list[CommandDef] = [
                subcommands=("list", "add", "create", "edit", "pause", "resume", "run", "remove"),
                desktop="terminal"),
     CommandDef("cron-status", "Show scheduled cron jobs and their status (read-only)",
-               "Tools & Skills", busy_policy="dispatch"),
+               "Tools & Skills", gateway_only=True, busy_policy="dispatch"),
     CommandDef("suggestions", "Review suggested automations (accept/dismiss)",
                "Tools & Skills", aliases=("suggest",), args_hint="[accept|dismiss N | catalog]",
                subcommands=("accept", "dismiss", "catalog", "clear")),
