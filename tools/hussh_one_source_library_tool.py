@@ -639,7 +639,7 @@ registry.register(
     schema={
         "name": "ask_source_library_steward",
         "description": (
-            "Find, organize, manage or share information in owner-bound Source Library roots. "
+            "Help find, organize, manage, or share data in owner-bound Source Library roots. "
             "Use for iCloud Drive, Google Drive and local roots. The bounded Steward can "
             "inspect and propose; only the parent can bind or execute after fresh approval."
         ),
@@ -661,7 +661,7 @@ registry.register(
     schema={
         "name": "ask_file_steward",
         "description": (
-            "Research documents, facts or preferences from explicitly bound folders. Sources "
+            "Research documents, facts or source-derived preferences in bound folders. Sources "
             "include the local Source Library, iCloud Drive and Google Drive. Compatibility "
             "alias for the Source Library Steward leaf with only the local hussh_one_sources "
             "toolset. It cannot access generic files, credentials, provider accounts, or "

@@ -27,9 +27,23 @@ def test_native_prompt_returns_masked_response_without_logging(monkeypatch):
         "check": False,
         "input": captured["kwargs"]["input"],
         "text": True,
+        "encoding": "utf-8",
+        "errors": "strict",
         "timeout": 120,
     }
     assert "native-value" not in str(captured["kwargs"]["input"])
+
+
+def test_invalid_text_fails_closed_without_echoing_bytes(monkeypatch):
+    monkeypatch.setattr(native_prompt.sys, "platform", "darwin")  # os-marker: ok — uses a fake process
+
+    def invalid_text(*args, **kwargs):
+        raise UnicodeDecodeError("utf-8", b"invalid-text", 0, 1, "bad input")
+
+    monkeypatch.setattr(native_prompt.subprocess, "run", invalid_text)
+    with pytest.raises(RuntimeError, match="invalid text") as error:
+        native_prompt.prompt_for_vault_passphrase()
+    assert error.value.__suppress_context__ is True
 
 
 def test_native_prompt_returns_none_when_cancelled(monkeypatch):
