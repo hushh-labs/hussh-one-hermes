@@ -6729,7 +6729,7 @@ def _forwards_max_tokens(provider: str, provider_norm: str, model: str, effectiv
         or base_url_host_matches(effective_base, "openrouter.ai")
         or _is_managed_local_endpoint(effective_base)
         or _is_local_aux_provider(provider_norm)
-        or is_local_endpoint(effective_base)
+        or (effective_base.startswith(("http://", "https://")) and is_local_endpoint(effective_base))
         or profile_forwards_max_tokens(provider_norm)
     )
 

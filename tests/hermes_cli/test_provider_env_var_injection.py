@@ -1,29 +1,24 @@
 # SPDX-FileCopyrightText: 2026 Hushh Labs
 # SPDX-License-Identifier: Apache-2.0
-"""Provider env-var injection must survive a partial registry.
-
-``_inject_profile_env_vars`` used to latch a module flag BEFORE doing its work,
-inside a bare ``except: pass``. Because ``hermes_cli.config`` is imported during
-provider-package initialisation on some entry paths, the first call could
-legitimately see a partial registry — and the latch then made that partial view
-permanent for the life of the process, silently.
-
-The symptom was an order-dependent test failure (``DEEPINFRA_API_KEY`` missing
-from ``OPTIONAL_ENV_VARS`` when ``agent.model_metadata`` was imported first),
-but the defect was real in production: a provider registered after config import
-never appeared in ``hermes setup``, and — because
-``tools/environments/local.py`` reads this dict to decide which env vars are
-secrets — its API key was not recognised as one to redact.
+"""Provider discovery can be delayed, partial, or temporarily unavailable.
+A late profile must appear in setup and child processes must not inherit its secrets.
 """
 
-import hermes_cli.config as config
+import providers
+import pytest
+
+from hermes_cli import config, config_defaults, config_provider_env
+from hermes_cli.config_defaults_env import OptionalEnvVars
 
 
-def _reset(monkeypatch, profiles):
-    monkeypatch.setattr(config, "_injected_profile_providers", set())
-    monkeypatch.setattr(
-        "providers.list_providers", lambda: profiles, raising=False
-    )
+@pytest.fixture
+def table(monkeypatch):
+    table = OptionalEnvVars()
+    monkeypatch.setattr(config_provider_env, "_CATALOG", None)
+    monkeypatch.setattr(config_provider_env, "_PROVIDER_NAMES", set())
+    monkeypatch.setattr(config_defaults, "OPTIONAL_ENV_VARS", table)
+    table.arm(config_provider_env._provider_entries, config_provider_env._PROVIDER_NAMES.update)
+    return table
 
 
 class _Profile:
@@ -36,84 +31,55 @@ class _Profile:
 
 
 class TestLateRegistrationHeals:
-    def test_provider_registered_after_first_pass_is_picked_up(self, monkeypatch):
+    def test_provider_registered_after_first_pass_is_picked_up(self, table, monkeypatch):
         early = _Profile("early", ["EARLY_API_KEY"])
         late = _Profile("late", ["LATE_API_KEY"])
-        opt = dict(config.OPTIONAL_ENV_VARS)
-        monkeypatch.setattr(config, "OPTIONAL_ENV_VARS", opt)
+        monkeypatch.setattr(providers, "bundled_profiles", lambda: [early])
+        assert "EARLY_API_KEY" in table
+        assert "LATE_API_KEY" not in table
+        monkeypatch.setitem(providers._REGISTRY, late.name, late)
+        config_provider_env.sync_registered_providers()
+        assert table["LATE_API_KEY"]["password"] is True
 
-        _reset(monkeypatch, [early])
-        config._inject_profile_env_vars()
-        assert "EARLY_API_KEY" in opt
-        assert "LATE_API_KEY" not in opt
-
-        # The registry grows — the old one-shot latch made this impossible.
-        monkeypatch.setattr(
-            "providers.list_providers", lambda: [early, late], raising=False
-        )
-        config._inject_profile_env_vars()
-        assert "LATE_API_KEY" in opt
-
-    def test_a_failed_pass_is_not_latched(self, monkeypatch):
-        opt = dict(config.OPTIONAL_ENV_VARS)
-        monkeypatch.setattr(config, "OPTIONAL_ENV_VARS", opt)
-        monkeypatch.setattr(config, "_injected_profile_providers", set())
-
-        def _boom():
+    def test_a_failed_pass_is_not_latched(self, table, monkeypatch):
+        def unavailable():
             raise RuntimeError("registry not ready")
 
-        monkeypatch.setattr("providers.list_providers", _boom, raising=False)
-        config._inject_profile_env_vars()  # must not raise
-
+        monkeypatch.setattr(providers, "bundled_profiles", unavailable)
+        assert "RECOVERED_API_KEY" not in table
         recovered = _Profile("recovered", ["RECOVERED_API_KEY"])
-        monkeypatch.setattr(
-            "providers.list_providers", lambda: [recovered], raising=False
-        )
-        config._inject_profile_env_vars()
-        assert "RECOVERED_API_KEY" in opt
+        monkeypatch.setattr(providers, "bundled_profiles", lambda: [recovered])
+        assert "RECOVERED_API_KEY" in table
 
-    def test_repeat_calls_do_not_rebuild_known_providers(self, monkeypatch):
+    def test_repeat_calls_do_not_rebuild_known_providers(self, table, monkeypatch):
         calls = []
-        p = _Profile("counted", ["COUNTED_API_KEY"])
 
-        class _Counting(_Profile):
-            @property
-            def env_vars(self):
-                calls.append(1)
-                return ["COUNTED_API_KEY"]
+        def profiles():
+            calls.append(1)
+            return [_Profile("counted", ["COUNTED_API_KEY"])]
 
-            @env_vars.setter
-            def env_vars(self, v):
-                pass
+        monkeypatch.setattr(providers, "bundled_profiles", profiles)
+        for _ in range(3):
+            assert "COUNTED_API_KEY" in table
+        assert len(calls) == 1
 
-        opt = dict(config.OPTIONAL_ENV_VARS)
-        monkeypatch.setattr(config, "OPTIONAL_ENV_VARS", opt)
-        _reset(monkeypatch, [_Counting("counted", ["COUNTED_API_KEY"])])
-        config._inject_profile_env_vars()
-        config._inject_profile_env_vars()
-        config._inject_profile_env_vars()
-        assert len(calls) == 1, "already-seen providers must be skipped"
-
-    def test_non_api_key_providers_contribute_nothing(self, monkeypatch):
+    def test_non_api_key_providers_contribute_nothing(self, table, monkeypatch):
         oauth = _Profile("oauthy", ["OAUTHY_API_KEY"], auth_type="oauth")
-        opt = dict(config.OPTIONAL_ENV_VARS)
-        monkeypatch.setattr(config, "OPTIONAL_ENV_VARS", opt)
-        _reset(monkeypatch, [oauth])
-        config._inject_profile_env_vars()
-        assert "OAUTHY_API_KEY" not in opt
+        monkeypatch.setattr(providers, "bundled_profiles", lambda: [oauth])
+        assert "OAUTHY_API_KEY" not in table
 
 
 class TestTheOriginalSymptom:
     def test_deepinfra_key_is_present_however_the_modules_were_imported(self):
         """The exact assertion that failed, order-independently."""
-        import agent.model_metadata  # noqa: F401  (the import that poisoned it)
+        import agent.model_metadata
 
-        assert config.ensure_provider_env_vars()["DEEPINFRA_API_KEY"]["password"] is True
+        assert config.OPTIONAL_ENV_VARS["DEEPINFRA_API_KEY"]["password"] is True
 
     def test_every_api_key_provider_is_exposed(self):
         from providers import list_providers
 
-        exposed = config.ensure_provider_env_vars()
+        exposed = config.OPTIONAL_ENV_VARS
         missing = [
             var
             for p in list_providers()
@@ -126,12 +92,8 @@ class TestTheOriginalSymptom:
 
 class TestSecretRedactionReader:
     def test_local_environment_reconciles_before_redacting(self):
-        """The consequence that is not cosmetic: an unredacted API key."""
-        import inspect
-        import tools.environments.local as local
+        from terminal_backends.local import _sanitize_subprocess_env
 
-        src = inspect.getsource(local)
-        assert "ensure_provider_env_vars" in src, (
-            "local.py must reconcile the provider registry before deciding "
-            "which env vars are secrets"
-        )
+        env = _sanitize_subprocess_env({"DEEPINFRA_API_KEY": "fixture", "PUBLIC_VALUE": "kept"})
+        assert "DEEPINFRA_API_KEY" not in env
+        assert env["PUBLIC_VALUE"] == "kept"

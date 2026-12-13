@@ -107,7 +107,7 @@ def _run_interrupted_during_connect(monkeypatch, agent, reader, api_mode):
         monkeypatch.setattr(agent, "_create_request_anthropic_client", _fake_anthropic_client)
     else:
         monkeypatch.setattr(helpers._StreamingCall, "_open_chat_stream",
-                            lambda self, stream_kwargs: _LateStream(self, reader))
+                            lambda self, stream_kwargs, *, stream_attempt_id: _LateStream(self, reader))
     with pytest.raises(InterruptedError):
         helpers.interruptible_streaming_api_call(
             agent, {"model": "m", "messages": [{"role": "user", "content": "hi"}]})

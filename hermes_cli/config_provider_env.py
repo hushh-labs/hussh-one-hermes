@@ -45,7 +45,7 @@ def _entries_for(profiles, skip) -> dict:
     return entries
 
 
-def _provider_entries() -> dict:
+def _provider_entries() -> dict | None:
     """The bundled provider profiles' entries. Reads no config and runs no discovery (so it has no
     partial state and nothing to wait for): a plain idempotent cache, and concurrent first callers
     just compute the same result. A core entry wins; a provider entry replaces one a platform plugin
@@ -56,7 +56,7 @@ def _provider_entries() -> dict:
             from providers import bundled_profiles
             profiles = bundled_profiles()
         except Exception:  # health: allow BLE001 -- as before: a broken provider layer must not break config readers
-            profiles = []
+            return None
         _CATALOG = _entries_for(profiles, _STATIC_NAMES)
     return dict(_CATALOG)
 

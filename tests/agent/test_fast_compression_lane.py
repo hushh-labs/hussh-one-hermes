@@ -459,7 +459,8 @@ def test_explicit_caller_max_tokens_keeps_provider_quirk_handling():
 
     config = {"provider": "auto", "model": "", "max_output_tokens": 0}
     client = MagicMock()
-    client.base_url = "http://127.0.0.1:11434/v1"
+    # Use a remote endpoint. Local servers require a bounded decode.
+    client.base_url = "https://provider.example/v1"
     response = object()
     client.chat.completions.create.return_value = response
 

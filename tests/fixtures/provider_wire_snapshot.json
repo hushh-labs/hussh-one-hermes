@@ -2670,6 +2670,7 @@
   "api_mode": "chat_completions",
   "base_url": "http://127.0.0.1:1234/v1",
   "high": {
+   "max_tokens": 129924,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -2728,6 +2729,7 @@
   },
   "model": "qwen/qwen3-8b",
   "off": {
+   "max_tokens": 129924,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -2785,6 +2787,7 @@
    ]
   },
   "unset": {
+   "max_tokens": 129924,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -3312,6 +3315,7 @@
   "api_mode": "chat_completions",
   "base_url": "http://127.0.0.1:11434/v1",
   "high": {
+   "max_tokens": 129924,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -3370,6 +3374,7 @@
   },
   "model": "qwen3:8b",
   "off": {
+   "max_tokens": 129924,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -3427,6 +3432,7 @@
    ]
   },
   "unset": {
+   "max_tokens": 129924,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -5462,6 +5468,7 @@
   "api_mode": "chat_completions",
   "base_url": "http://127.0.0.1:8080/v1",
   "high": {
+   "max_tokens": 254852,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -5521,6 +5528,7 @@
   },
   "model": "my-local-model",
   "off": {
+   "max_tokens": 254852,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -5579,6 +5587,7 @@
    ]
   },
   "unset": {
+   "max_tokens": 254852,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -6367,6 +6376,243 @@
    ]
   }
  },
+ "google-vertex-claude": {
+  "api_mode": "anthropic_messages",
+  "base_url": "https://aiplatform.googleapis.com",
+  "high": {
+   "max_tokens": 128000,
+   "messages": [
+    {
+     "content": "list files",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "id": "call_1",
+       "input": {
+        "command": "ls"
+       },
+       "name": "terminal",
+       "type": "tool_use"
+      }
+     ],
+     "role": "assistant"
+    },
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "content": "a.txt\nb.txt",
+       "tool_use_id": "call_1",
+       "type": "tool_result"
+      },
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "text": "thanks, now summarize",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "model": "claude-fable-5",
+   "output_config": {
+    "effort": "high"
+   },
+   "system": [
+    {
+     "cache_control": {
+      "type": "ephemeral"
+     },
+     "text": "You are a test agent.",
+     "type": "text"
+    }
+   ],
+   "thinking": {
+    "display": "summarized",
+    "type": "adaptive"
+   },
+   "tool_choice": {
+    "type": "auto"
+   },
+   "tools": [
+    {
+     "description": "Run a shell command.",
+     "input_schema": {
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "type": "object"
+     },
+     "name": "terminal"
+    }
+   ]
+  },
+  "model": "claude-fable-5",
+  "off": {
+   "max_tokens": 128000,
+   "messages": [
+    {
+     "content": "list files",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "id": "call_1",
+       "input": {
+        "command": "ls"
+       },
+       "name": "terminal",
+       "type": "tool_use"
+      }
+     ],
+     "role": "assistant"
+    },
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "content": "a.txt\nb.txt",
+       "tool_use_id": "call_1",
+       "type": "tool_result"
+      },
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "text": "thanks, now summarize",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "model": "claude-fable-5",
+   "system": [
+    {
+     "cache_control": {
+      "type": "ephemeral"
+     },
+     "text": "You are a test agent.",
+     "type": "text"
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   },
+   "tools": [
+    {
+     "description": "Run a shell command.",
+     "input_schema": {
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "type": "object"
+     },
+     "name": "terminal"
+    }
+   ]
+  },
+  "unset": {
+   "max_tokens": 128000,
+   "messages": [
+    {
+     "content": "list files",
+     "role": "user"
+    },
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "id": "call_1",
+       "input": {
+        "command": "ls"
+       },
+       "name": "terminal",
+       "type": "tool_use"
+      }
+     ],
+     "role": "assistant"
+    },
+    {
+     "content": [
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "content": "a.txt\nb.txt",
+       "tool_use_id": "call_1",
+       "type": "tool_result"
+      },
+      {
+       "cache_control": {
+        "type": "ephemeral"
+       },
+       "text": "thanks, now summarize",
+       "type": "text"
+      }
+     ],
+     "role": "user"
+    }
+   ],
+   "model": "claude-fable-5",
+   "system": [
+    {
+     "cache_control": {
+      "type": "ephemeral"
+     },
+     "text": "You are a test agent.",
+     "type": "text"
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   },
+   "tools": [
+    {
+     "description": "Run a shell command.",
+     "input_schema": {
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "type": "object"
+     },
+     "name": "terminal"
+    }
+   ]
+  }
+ },
  "huggingface": {
   "api_mode": "chat_completions",
   "base_url": "https://router.huggingface.co/v1",
@@ -7107,176 +7353,164 @@
   }
  },
  "lmstudio": {
-  "api_mode": "chat_completions",
+  "api_mode": "codex_responses",
   "base_url": "http://127.0.0.1:1234/v1",
   "high": {
-   "messages": [
-    {
-     "content": "You are a test agent.",
-     "role": "system"
-    },
+   "input": [
     {
      "content": "list files",
-     "role": "user"
+     "role": "user",
+     "type": "message"
     },
     {
-     "content": "",
-     "role": "assistant",
-     "tool_calls": [
-      {
-       "function": {
-        "arguments": "{\"command\": \"ls\"}",
-        "name": "terminal"
-       },
-       "id": "call_1",
-       "type": "function"
-      }
-     ]
+     "arguments": "{\"command\": \"ls\"}",
+     "call_id": "call_1",
+     "name": "terminal",
+     "type": "function_call"
     },
     {
-     "content": "a.txt\nb.txt",
-     "role": "tool",
-     "tool_call_id": "call_1"
+     "call_id": "call_1",
+     "output": "a.txt\nb.txt",
+     "type": "function_call_output"
     },
     {
      "content": "thanks, now summarize",
-     "role": "user"
+     "role": "user",
+     "type": "message"
     }
    ],
+   "instructions": "You are a test agent.",
    "model": "qwen/qwen3-8b",
+   "parallel_tool_calls": true,
+   "reasoning": {
+    "effort": "high"
+   },
+   "store": false,
    "timeout": 1800.0,
+   "tool_choice": "auto",
    "tools": [
     {
-     "function": {
-      "description": "Run a shell command.",
-      "name": "terminal",
-      "parameters": {
-       "properties": {
-        "command": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "command"
-       ],
-       "type": "object"
-      }
+     "description": "Run a shell command.",
+     "name": "terminal",
+     "parameters": {
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "type": "object"
      },
+     "strict": false,
      "type": "function"
     }
    ]
   },
   "model": "qwen/qwen3-8b",
   "off": {
-   "messages": [
-    {
-     "content": "You are a test agent.",
-     "role": "system"
-    },
+   "input": [
     {
      "content": "list files",
-     "role": "user"
+     "role": "user",
+     "type": "message"
     },
     {
-     "content": "",
-     "role": "assistant",
-     "tool_calls": [
-      {
-       "function": {
-        "arguments": "{\"command\": \"ls\"}",
-        "name": "terminal"
-       },
-       "id": "call_1",
-       "type": "function"
-      }
-     ]
+     "arguments": "{\"command\": \"ls\"}",
+     "call_id": "call_1",
+     "name": "terminal",
+     "type": "function_call"
     },
     {
-     "content": "a.txt\nb.txt",
-     "role": "tool",
-     "tool_call_id": "call_1"
+     "call_id": "call_1",
+     "output": "a.txt\nb.txt",
+     "type": "function_call_output"
     },
     {
      "content": "thanks, now summarize",
-     "role": "user"
+     "role": "user",
+     "type": "message"
     }
    ],
+   "instructions": "You are a test agent.",
    "model": "qwen/qwen3-8b",
+   "parallel_tool_calls": true,
+   "reasoning": {
+    "effort": "none"
+   },
+   "store": false,
    "timeout": 1800.0,
+   "tool_choice": "auto",
    "tools": [
     {
-     "function": {
-      "description": "Run a shell command.",
-      "name": "terminal",
-      "parameters": {
-       "properties": {
-        "command": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "command"
-       ],
-       "type": "object"
-      }
+     "description": "Run a shell command.",
+     "name": "terminal",
+     "parameters": {
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "type": "object"
      },
+     "strict": false,
      "type": "function"
     }
    ]
   },
   "unset": {
-   "messages": [
-    {
-     "content": "You are a test agent.",
-     "role": "system"
-    },
+   "input": [
     {
      "content": "list files",
-     "role": "user"
+     "role": "user",
+     "type": "message"
     },
     {
-     "content": "",
-     "role": "assistant",
-     "tool_calls": [
-      {
-       "function": {
-        "arguments": "{\"command\": \"ls\"}",
-        "name": "terminal"
-       },
-       "id": "call_1",
-       "type": "function"
-      }
-     ]
+     "arguments": "{\"command\": \"ls\"}",
+     "call_id": "call_1",
+     "name": "terminal",
+     "type": "function_call"
     },
     {
-     "content": "a.txt\nb.txt",
-     "role": "tool",
-     "tool_call_id": "call_1"
+     "call_id": "call_1",
+     "output": "a.txt\nb.txt",
+     "type": "function_call_output"
     },
     {
      "content": "thanks, now summarize",
-     "role": "user"
+     "role": "user",
+     "type": "message"
     }
    ],
+   "instructions": "You are a test agent.",
    "model": "qwen/qwen3-8b",
+   "parallel_tool_calls": true,
+   "reasoning": {
+    "effort": "medium"
+   },
+   "store": false,
    "timeout": 1800.0,
+   "tool_choice": "auto",
    "tools": [
     {
-     "function": {
-      "description": "Run a shell command.",
-      "name": "terminal",
-      "parameters": {
-       "properties": {
-        "command": {
-         "type": "string"
-        }
-       },
-       "required": [
-        "command"
-       ],
-       "type": "object"
-      }
+     "description": "Run a shell command.",
+     "name": "terminal",
+     "parameters": {
+      "properties": {
+       "command": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "command"
+      ],
+      "type": "object"
      },
+     "strict": false,
      "type": "function"
     }
    ]

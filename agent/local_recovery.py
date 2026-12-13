@@ -105,7 +105,7 @@ class LocalAttemptLedger:
         self.session_id = str(session_id or "")
 
     @classmethod
-    def for_agent(cls, agent: Any) -> Optional["LocalAttemptLedger"]:
+    def for_agent(cls, agent: Any) -> Optional[LocalAttemptLedger]:
         session_id = str(getattr(agent, "session_id", "") or "")
         if not session_id:
             return None

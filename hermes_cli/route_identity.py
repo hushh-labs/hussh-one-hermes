@@ -127,6 +127,16 @@ def drop_stale_model_route(model_cfg: Any, provider: Any, config: Any = None) ->
         return {}, False
     base_url = str(model_cfg.get("base_url") or "").strip()
     owned = provider_owns_route(provider, base_url, config) if base_url else False
+    previous = str(model_cfg.get("provider") or "").strip().lower()
+    if base_url and previous in {"lmstudio", "ollama"}:
+        # The offline provider catalog may not recognize a cloud destination.
+        # A previous local runtime's loopback address is not its endpoint.
+        from hermes_cli.auth import is_actual_local_base_url
+        from hermes_cli.providers import normalize_provider
+
+        target = normalize_provider(str(provider or "").strip().lower())
+        if target not in {"custom", "local", previous} and not target.startswith("custom:") and is_actual_local_base_url(base_url):
+            owned = False
     if owned:
         return {}, False
     if owned is None:

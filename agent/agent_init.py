@@ -675,7 +675,6 @@ def _init_anthropic_client(agent, api_key, base_url, _provider_timeout):
         agent.provider,
         api_key,
         base_url,
-        api_mode=agent.api_mode,
     )
     if agent.provider == "bedrock":
         # AnthropicBedrock SDK for full feature parity (prompt caching, thinking budgets).

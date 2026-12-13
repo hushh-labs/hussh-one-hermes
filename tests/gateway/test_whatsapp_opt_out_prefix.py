@@ -19,7 +19,7 @@ def _make_adapter():
     adapter._is_dm_intake_allowed = lambda sender_id: True
     adapter._is_group_allowed = lambda chat_id: True
     adapter._is_broadcast_chat = lambda chat_id: False
-    adapter._compile_mention_patterns = lambda: []
+    adapter._compile_mention_patterns = list
     adapter._whatsapp_free_response_chats = lambda: set()
     adapter._whatsapp_require_mention = lambda: False
     return adapter

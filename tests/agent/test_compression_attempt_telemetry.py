@@ -147,10 +147,9 @@ def test_aux_call_telemetry_records_durations_without_content(caplog, fake_llm):
 
     payload = _extract_telemetry(caplog)
     assert payload["aux_prompt_tokens"] is not None
-    # Current main intentionally omits max_tokens from the aux summary call
-    # (the summary budget is prompt-level guidance only), so no output
-    # reservation is recorded.
-    assert payload["aux_output_reservation"] is None
+    # The loopback model reserves the remaining decode budget. The
+    # compressor must account for both input and output within its window.
+    assert 0 < payload["aux_output_reservation"] <= 100_000 - payload["aux_prompt_tokens"]
     assert isinstance(payload["aux_call_duration_ms"], int)
     assert payload["aux_provider"]
     assert payload["aux_model"]
