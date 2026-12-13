@@ -478,9 +478,10 @@ def _cmd_replay(args) -> int:
     # structural validity cannot see a tactic about stalling or dead ends.
     playbook_text = ""
     if getattr(args, "playbook", False):
-        from plugins.puppy_playbook import render as render_playbook
+        from hermes_cli.plugins import render_system_prompt_sections
 
-        playbook_text = render_playbook({"model": args.model})
+        sections = render_system_prompt_sections({"model": args.model})
+        playbook_text = next((s.content for s in sections if s.id == "puppy-playbook"), "")
         print(f"  playbook: {len(playbook_text):,} chars injected"
               if playbook_text else
               "  playbook: nothing on file for this model; running without")

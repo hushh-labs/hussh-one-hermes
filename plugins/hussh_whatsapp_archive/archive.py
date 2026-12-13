@@ -55,23 +55,14 @@ class OwnerPlaneOnlyError(PermissionError):
     """Raised when a sandboxed container session attempts to query the archive."""
 
 
-def _is_in_container_session() -> bool:
-    """Defense-in-depth runtime check detecting sandboxed container/capsule execution."""
-    with suppress(Exception):
-        from gateway.outbound.send import _OUTBOUND_SEND_LOCK
-
-        if _OUTBOUND_SEND_LOCK.get() is not None:
-            return True
-    with suppress(Exception):
-        from tools.memory_tool import _MEMORY_DIR_OVERRIDE
-
-        if _MEMORY_DIR_OVERRIDE.get() is not None:
-            return True
-    return False
-
-
 def assert_owner_plane() -> None:
-    if _is_in_container_session():
+    try:
+        from gateway.session_context import session_is_restricted
+
+        restricted = session_is_restricted()
+    except Exception as exc:
+        raise OwnerPlaneOnlyError("Cannot verify archive session scope.") from exc
+    if restricted:
         raise OwnerPlaneOnlyError(
             "WhatsApp archive read tools are restricted to trusted owner sessions; "
             "sandboxed WhatsApp container sessions cannot read other chats."

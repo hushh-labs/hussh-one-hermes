@@ -19,7 +19,6 @@ from gateway.platforms._shared import (
 )
 from gateway.platforms.send_targets import StandaloneSendPolicy, regex_stripped_parser
 from hermes_cli._subprocess_compat import windows_detach_flags
-from hermes_cli.brand import BRAND_DISPLAY_NAME, default_whatsapp_reply_prefix
 from hermes_cli.process_identity import release_process_group_once_empty, spawn_owned
 from hermes_constants import (ensure_private_store, find_node_executable, get_hermes_dir, with_hermes_node_path)
 
@@ -656,7 +655,6 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
     _DEFAULT_BRIDGE_DIR = None  # resolved in __init__
     splits_long_messages = True  # send() chunks via truncate_message()
     serial_receive_loop = True  # the bridge poll loop awaits each media message before the next
-    DEFAULT_REPLY_PREFIX = default_whatsapp_reply_prefix()
 
     def __init__(self, config: PlatformConfig):
         super().__init__(config, Platform.WHATSAPP)
@@ -860,21 +858,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 bridge_env[_key] = _v
             else:
                 bridge_env.pop(_key, None)
-        # Forward container (and legacy capsule) trigger config from YAML when not overridden by env.
-        with suppress(Exception):
-            import json as _json
-            from gateway.whatsapp_capsule import list_containers
-            containers = list_containers(self.config)
-            if containers:
-                member_jids = [c.jid for c in containers if c.inbound_trigger and c.trigger_condition.who == "members"]
-                owner_jids = [c.jid for c in containers if c.inbound_trigger and c.trigger_condition.who == "owner_only"]
-                if member_jids and not bridge_env.get("WHATSAPP_CONTAINER_GROUPS"):
-                    bridge_env["WHATSAPP_CONTAINER_GROUPS"] = ",".join(member_jids)
-                if owner_jids and not bridge_env.get("WHATSAPP_ALLOWED_GROUPS"):
-                    bridge_env["WHATSAPP_ALLOWED_GROUPS"] = ",".join(owner_jids)
-                token_map = {c.jid: c.trigger_tokens for c in containers if c.trigger_tokens}
-                if token_map and not bridge_env.get("WHATSAPP_GROUP_TRIGGER_TOKENS"):
-                    bridge_env["WHATSAPP_GROUP_TRIGGER_TOKENS"] = _json.dumps(token_map)
+        self._apply_container_triggers(bridge_env)
         # bridge.js gates DMs BEFORE Python sees them: it must run the same dm_policy / allow_from the
         # adapter resolved (scoped env → this profile's YAML → default), or a secondary's YAML
         # ``dm_policy: pairing`` runs under the default profile's allowlist and drops valid pairing DMs.
@@ -1228,27 +1212,6 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 return SendResult(success=False, error=await resp.text())
         except Exception as e:
             return SendResult(success=False, error=str(e))
-
-    def _ensure_brand_floor(self, body: str) -> str:
-        """Apply Hussh One's single canonical WhatsApp header idempotently."""
-        if not body or not body.strip():
-            return body
-        try:
-            from gateway.run import _load_gateway_config, _resolve_gateway_model
-            from hermes_cli.hussh_one_header import ensure_single_whatsapp_header
-            cfg = _load_gateway_config()
-            model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
-            return ensure_single_whatsapp_header(
-                body,
-                _resolve_gateway_model(cfg) or None,
-                is_select_mode=False,
-                provider=model_cfg.get("provider") or None,
-                base_url=model_cfg.get("base_url") or None,
-                config_prefix=self._reply_prefix,
-            )
-        except Exception as exc:
-            logger.warning("Failed to apply Hussh One WhatsApp brand floor: %s", exc)
-            return f"{BRAND_DISPLAY_NAME}\n{body}"
 
     @_needs_bridge
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None) -> SendResult:
@@ -1690,25 +1653,11 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
         # A caption only applies to a single media file — never repeat it across a multi-file send.
         media_caption = caption if (caption and len(media) == 1) else None
         extra_cfg = getattr(pconfig, "extra", {}) or {}
-        if (message or "").strip() or media_caption:
-            try:
-                from gateway.run import _load_gateway_config, _resolve_gateway_model
-                from hermes_cli.hussh_one_header import ensure_single_whatsapp_header
-                cfg = _load_gateway_config()
-                model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
-                header_kwargs = {
-                    "is_select_mode": False,
-                    "provider": model_cfg.get("provider") or None,
-                    "base_url": model_cfg.get("base_url") or None,
-                    "config_prefix": extra_cfg.get("reply_prefix"),
-                }
-                model = _resolve_gateway_model(cfg) or None
-                if (message or "").strip():
-                    message = ensure_single_whatsapp_header(message, model, **header_kwargs)
-                if media_caption:
-                    media_caption = ensure_single_whatsapp_header(media_caption, model, **header_kwargs)
-            except Exception as exc:
-                logger.warning("Failed to apply Hussh One header on standalone WhatsApp send: %s", exc)
+        prefix = extra_cfg.get("reply_prefix")
+        if (message or "").strip():
+            message = WhatsAppBehaviorMixin.branded_reply(message, prefix)
+        if media_caption:
+            media_caption = WhatsAppBehaviorMixin.branded_reply(media_caption, prefix)
         pending_mentions = _normalize_outbound_mentions(mentions)
 
         def _mention_first_payload(payload):
