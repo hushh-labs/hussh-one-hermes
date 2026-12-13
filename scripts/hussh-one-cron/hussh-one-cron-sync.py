@@ -101,11 +101,11 @@ def hermes_home() -> Path:
 
 
 def load_manifest(path: Path = MANIFEST) -> list[dict]:
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     jobs = payload.get("jobs") or []
     for job in jobs:
         if job.get("prompt_file"):
-            job["prompt"] = (Path(path).parent / job["prompt_file"]).read_text(encoding="utf-8").rstrip() + "\n"
+            job["prompt"] = (Path(path).parent / job["prompt_file"]).read_text(encoding="utf-8-sig").rstrip() + "\n"
     return jobs
 
 
@@ -243,7 +243,7 @@ def reconcile(
                         enabled_toolsets=desired.get("enabled_toolsets") or None,
                         skills=desired.get("skills") or None,
                     )
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     report["errors"][name] = f"create failed: {exc}"
             continue
         changes = drift(current, desired)
@@ -255,7 +255,7 @@ def reconcile(
             updates = {key: desired[key] for key in changes}
             try:
                 update(str(current["id"]), updates)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 report["errors"][name] = f"update failed: {exc}"
     return report
 
@@ -278,7 +278,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     ))
 
     sys.path.insert(0, str(REPO_ROOT))
-    from cron import jobs as store  # noqa: E402 - the repo's own cron store
+    from cron import jobs as store
 
     cleanup = remove_auto_dream(home=hermes_home(), store=store, active=_active_execution, apply=apply)
     print("Auto-Dream cleanup: " + json.dumps(cleanup))

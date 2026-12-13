@@ -191,7 +191,7 @@ def load_manifests(root: Path | str) -> list[AgentManifest]:
     for path in sorted(Path(root).glob(f"*/{MANIFEST_FILENAME}")):
         try:
             manifests.append(
-                parse_manifest(path.read_text(encoding="utf-8"), source_path=str(path))
+                parse_manifest(path.read_text(encoding="utf-8-sig"), source_path=str(path))
             )
         except (ManifestError, OSError) as exc:
             # A manifest that cannot be read is reported, never skipped
@@ -208,8 +208,8 @@ def build_hierarchy(manifests: Sequence[AgentManifest]) -> dict[str, list[str]]:
     for manifest in manifests:
         if manifest.parent:
             children.setdefault(manifest.parent, []).append(manifest.id)
-    for parent in children:
-        children[parent].sort()
+    for child_ids in children.values():
+        child_ids.sort()
     return children
 
 
@@ -306,7 +306,7 @@ def run_agent(
             messages=messages,
             temperature=temperature,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         return {**runtime, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
     return {**runtime, "ok": True, "output": raw}

@@ -95,14 +95,14 @@ class simulated_gate:
         self._enabled = bool(enabled)
         self._original: Any = None
 
-    def __enter__(self) -> "simulated_gate":
+    def __enter__(self) -> simulated_gate:
         from agent import auxiliary_client
 
         self._original = auxiliary_client._on_device_only_enabled
         auxiliary_client._on_device_only_enabled = lambda: self._enabled
         return self
 
-    def __exit__(self, *_exc: Any) -> bool:
+    def __exit__(self, *_exc: object) -> bool:
         from agent import auxiliary_client
 
         if self._original is not None:
@@ -126,7 +126,7 @@ def audit_tasks(config: dict[str, Any], *, gate_on: bool) -> list[dict[str, Any]
 
         try:
             effective, effective_model = _resolve_effective(configured, model, name)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             rows.append(
                 {
                     "task": name,

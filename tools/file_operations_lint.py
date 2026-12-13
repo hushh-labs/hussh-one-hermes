@@ -133,7 +133,7 @@ def _lint_javascript_inproc(content: str) -> tuple[bool, str]:
     """
     try:
         from hermes_cli.hussh_one_write_guard import validate
-    except Exception:  # noqa: BLE001 — the guard must never block a write
+    except Exception:
         return True, "__SKIP__"
     verdict = validate("candidate.js", content)
     if not verdict.checked:

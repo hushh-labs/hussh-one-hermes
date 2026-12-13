@@ -18,6 +18,14 @@ _UNSET: Any = object()
 _session_context_engaged: bool = False
 
 
+def session_is_restricted() -> bool:
+    """A scoped outbound destination or memory root excludes owner-wide data."""
+    from gateway.outbound.send import _OUTBOUND_SEND_LOCK
+    from tools.memory_tool import _MEMORY_DIR_OVERRIDE
+
+    return _OUTBOUND_SEND_LOCK.get() is not None or _MEMORY_DIR_OVERRIDE.get() is not None
+
+
 def session_context_engaged() -> bool:
     """True if any session has been bound via set_session_vars in this process."""
     return _session_context_engaged

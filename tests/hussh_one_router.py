@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hermes_cli.hussh_one_router import (  # noqa: E402
+from hermes_cli.hussh_one_router import (
     MODEL_HIGH,
     MODEL_LOW,
     classify_complexity,
@@ -228,7 +228,7 @@ def test_route_workload_low_is_plain_gemini():
 
 def test_route_workload_never_raises_on_garbage():
     for junk in ["", "   ", "\n\n", "🤷", "a" * 5000]:
-        model, runtime = asyncio.run(route_workload(junk))
+        model, _runtime = asyncio.run(route_workload(junk))
         assert model in (MODEL_LOW, MODEL_HIGH)
 
 

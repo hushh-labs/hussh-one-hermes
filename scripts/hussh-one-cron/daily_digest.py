@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 SOURCES = ('29a6e1247b31', '0c21379ebd21', '23f783d149c7')
@@ -27,8 +27,8 @@ def _report_body(text: str, no_agent: bool) -> str:
 
 
 def collect(home: Path, now: datetime | None = None) -> dict:
-    now = now or datetime.now(timezone.utc)
-    data = json.loads((home / 'cron/jobs.json').read_text(encoding='utf-8'))
+    now = now or datetime.now(UTC)
+    data = json.loads((home / 'cron/jobs.json').read_text(encoding='utf-8-sig'))
     jobs = data.get('jobs', []) if isinstance(data, dict) else data
     by_id = {j['id']: j for j in jobs}
     result = {'as_of': now.astimezone().strftime('%b %-d, %Y · %-I:%M %p %Z'), 'sources': []}

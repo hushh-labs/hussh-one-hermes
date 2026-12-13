@@ -43,9 +43,9 @@ def _mask_date(value: Any) -> str:
     return f"****-**-{text[-2:]}" if len(text) >= 2 else "****-**-**"
 
 
-def validate_pkm_kyc_data(pkm_data: Dict[str, Any]) -> List[str]:
+def validate_pkm_kyc_data(pkm_data: dict[str, Any]) -> list[str]:
     """Validate that essential PKM domain fields are present for KYC/KYB flows."""
-    errors: List[str] = []
+    errors: list[str] = []
 
     # Check identity
     identity = pkm_data.get("identity", {}).get("profile", {})
@@ -72,7 +72,7 @@ def validate_pkm_kyc_data(pkm_data: Dict[str, Any]) -> List[str]:
     return errors
 
 
-def map_to_gusto_payloads(pkm_data: Dict[str, Any]) -> Dict[str, Any]:
+def map_to_gusto_payloads(pkm_data: dict[str, Any]) -> dict[str, Any]:
     """Map PKM domain attributes to Gusto Embedded Payroll API payloads."""
     identity_profile = pkm_data.get("identity", {}).get("profile", {})
     res_addr = identity_profile.get("residential_address", {})
@@ -166,7 +166,7 @@ def map_to_gusto_payloads(pkm_data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def map_to_fincen_boir_payload(pkm_data: Dict[str, Any]) -> Dict[str, Any]:
+def map_to_fincen_boir_payload(pkm_data: dict[str, Any]) -> dict[str, Any]:
     """Map PKM domain attributes to FinCEN Beneficial Ownership Information Report (BOIR)."""
     entity = pkm_data.get("legal_entity", {}).get("entity", {})
     reg_addr = entity.get("registered_address", {})
@@ -224,7 +224,7 @@ def map_to_fincen_boir_payload(pkm_data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def generate_dry_run_preview(target: str, pkm_data: Dict[str, Any]) -> str:
+def generate_dry_run_preview(target: str, pkm_data: dict[str, Any]) -> str:
     """Generate a human-readable dry-run summary for user consent and approval."""
     errors = validate_pkm_kyc_data(pkm_data)
     if errors:

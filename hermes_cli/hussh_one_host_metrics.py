@@ -28,7 +28,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-import shutil
+from hermes_platform.resolver import locate_command
 import subprocess
 import sys
 from typing import Any, Dict, List, Optional
@@ -54,14 +54,14 @@ _PROC_MEMINFO = "/proc/meminfo"
 _FREE_PERCENT_RE = re.compile(r"free percentage:\s*(\d+)\s*%", re.IGNORECASE)
 
 
-def _run(cmd: List[str], timeout: int = _PROBE_TIMEOUT_S) -> str:
+def _run(cmd: list[str], timeout: int = _PROBE_TIMEOUT_S) -> str:
     """Stripped stdout of ``cmd``, or ``""`` for *any* failure.
 
-    The ``shutil.which`` probe is the "never shell out where the command
+    The command lookup is the "never shell out where the command
     does not exist" guard — it also keeps a missing binary from costing a
     process spawn on every call.
     """
-    if not cmd or not shutil.which(cmd[0]):
+    if not cmd or not locate_command(cmd[0]).found:
         return ""
     try:
         proc = subprocess.run(
@@ -96,8 +96,8 @@ def _to_int(value: str) -> Optional[int]:
         return None
 
 
-def _darwin_hardware() -> Dict[str, Any]:
-    info: Dict[str, Any] = {}
+def _darwin_hardware() -> dict[str, Any]:
+    info: dict[str, Any] = {}
     brand = _sysctl("hw.model")
     if brand:
         info["brand"] = brand
@@ -116,7 +116,7 @@ def _darwin_hardware() -> Dict[str, Any]:
 def _proc_field(path: str, prefix: str) -> str:
     """First ``<prefix>...: <value>`` line's value in a ``/proc`` file."""
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(path, encoding="utf-8-sig") as fh:
             for line in fh:
                 if line.startswith(prefix):
                     return line.split(":", 1)[1].strip()
@@ -125,8 +125,8 @@ def _proc_field(path: str, prefix: str) -> str:
     return ""
 
 
-def _linux_hardware() -> Dict[str, Any]:
-    info: Dict[str, Any] = {}
+def _linux_hardware() -> dict[str, Any]:
+    info: dict[str, Any] = {}
     # No Linux equivalent of hw.model is reliably readable without root
     # (DMI is often absent in containers), so "brand" stays unset here
     # rather than being filled with a guess.
@@ -141,7 +141,7 @@ def _linux_hardware() -> Dict[str, Any]:
     return info
 
 
-def host_hardware() -> Dict[str, Any]:
+def host_hardware() -> dict[str, Any]:
     """Static host identity: ``brand``, ``processor``, ``cpu_cores``, ``ram_total_gb``.
 
     Deliberately partial: a key is present only when *this* platform can
@@ -149,7 +149,7 @@ def host_hardware() -> Dict[str, Any]:
     does), and a probe that fails drops its key rather than guessing.  An
     unrecognised platform still gets ``cpu_cores`` from stdlib.
     """
-    info: Dict[str, Any] = {}
+    info: dict[str, Any] = {}
     try:
         if sys.platform == "darwin":
             info.update(_darwin_hardware())
@@ -164,13 +164,13 @@ def host_hardware() -> Dict[str, Any]:
     return info
 
 
-def _psutil_memory_sample() -> Dict[str, Any]:
+def _psutil_memory_sample() -> dict[str, Any]:
     """psutil's answer, in :func:`sample_memory`'s keys and KiB units."""
     try:
         import psutil  # type: ignore
     except Exception:
         return {}
-    sample: Dict[str, Any] = {}
+    sample: dict[str, Any] = {}
     try:
         vm = psutil.virtual_memory()
         sample["mem_total_kib"] = int(vm.total) // _BYTES_PER_KIB
@@ -201,7 +201,7 @@ def _memory_pressure_free_percent() -> Optional[int]:
     return percent
 
 
-def _sysctl_memory_sample() -> Dict[str, Any]:
+def _sysctl_memory_sample() -> dict[str, Any]:
     """Last-resort macOS sample: installed RAM plus the kernel's own
     free-percentage verdict.  Coarser than psutil (whole percent, no swap,
     no RSS) but it needs nothing installed."""
@@ -209,14 +209,14 @@ def _sysctl_memory_sample() -> Dict[str, Any]:
     if not total_bytes:
         return {}
     total_kib = total_bytes // _BYTES_PER_KIB
-    sample: Dict[str, Any] = {"mem_total_kib": total_kib}
+    sample: dict[str, Any] = {"mem_total_kib": total_kib}
     percent = _memory_pressure_free_percent()
     if percent is not None:
         sample["mem_available_kib"] = total_kib * percent // 100
     return sample
 
 
-def host_memory_sample() -> Dict[str, Any]:
+def host_memory_sample() -> dict[str, Any]:
     """A live memory snapshot in :func:`gateway.lifecycle_ledger.sample_memory`'s shape.
 
     Same key names and the same KiB units — ``rss_kib`` (this process),
@@ -247,7 +247,7 @@ _BATT_STATES = ("finishing charge", "discharging", "charging", "charged", "AC at
 _BATT_CHARGING_STATES = frozenset({"charging", "finishing charge"})
 
 
-def host_battery() -> Dict[str, Any]:
+def host_battery() -> dict[str, Any]:
     """Battery state, or an explicit "no battery" for a desktop.
 
     A Mac Studio has no battery. Reporting ``0%`` for one would be a false
@@ -271,7 +271,7 @@ def host_battery() -> Dict[str, Any]:
         return {}
 
 
-def _darwin_battery() -> Dict[str, Any]:
+def _darwin_battery() -> dict[str, Any]:
     output = _run(["pmset", "-g", "batt"])
     if not output:
         return {}
@@ -279,7 +279,7 @@ def _darwin_battery() -> Dict[str, Any]:
     if "InternalBattery" not in output and "present: true" not in output:
         return {"present": False}
 
-    battery: Dict[str, Any] = {"present": True}
+    battery: dict[str, Any] = {"present": True}
     percent_match = _BATT_PERCENT_RE.search(output)
     if percent_match:
         percent = int(percent_match.group(1))
@@ -321,7 +321,7 @@ def _darwin_battery() -> Dict[str, Any]:
     return battery
 
 
-def _psutil_battery() -> Dict[str, Any]:
+def _psutil_battery() -> dict[str, Any]:
     try:
         import psutil
     except Exception:
@@ -335,7 +335,7 @@ def _psutil_battery() -> Dict[str, Any]:
         return {"present": False}
 
     plugged = bool(getattr(reading, "power_plugged", False))
-    battery: Dict[str, Any] = {
+    battery: dict[str, Any] = {
         "present": True,
         "charging": plugged,
         "on_ac": plugged,

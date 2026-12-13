@@ -100,7 +100,7 @@ class TestReplayReproducesGitsOwnConflict:
         assert "return 100" in rebuilt and "return 999" in rebuilt
 
     def test_both_sides_land_on_the_correct_side_of_the_marker(self, repo):
-        merge = conflicting_merge(repo, BASE, OURS, THEIRS)
+        conflicting_merge(repo, BASE, OURS, THEIRS)
         cases = C.build(repo, limit=20, max_entries=5).entries
         entry = cases[0]
         assert "return 100" in entry.ours
@@ -113,7 +113,7 @@ class TestReplayReproducesGitsOwnConflict:
     def test_replay_leaves_the_working_tree_untouched(self, repo):
         # This runs on a machine whose tree is serving live traffic. A replay
         # that checks anything out would take the bridge down.
-        merge = conflicting_merge(repo, BASE, OURS, THEIRS)
+        conflicting_merge(repo, BASE, OURS, THEIRS)
         before = git(repo, "status", "--porcelain")
         head_before = git(repo, "rev-parse", "HEAD")
         C.build(repo, limit=20, max_entries=5)

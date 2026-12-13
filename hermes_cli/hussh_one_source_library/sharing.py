@@ -295,7 +295,7 @@ class SourceLibraryShareService:
             content = (
                 f"# Reviewed Source Library knowledge\n\n{item.get('statement', '')}\n\n"
                 f"Confidence: {item.get('confidence')}\nTimestamp: {item.get('timestamp')}\n"
-            ).encode("utf-8")
+            ).encode()
         self.library.adapter.create_file(
             self.library._binding(str(target["source_id"])),
             relative_path=destination,

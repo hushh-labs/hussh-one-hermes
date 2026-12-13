@@ -67,7 +67,7 @@ def _fake_lmstudio(monkeypatch, payload):
     import httpx
 
     monkeypatch.setattr(httpx, "Client", _Client)
-    monkeypatch.setattr(mm.requests, "get", lambda url, **k: _Resp(payload))
+    monkeypatch.setattr(mm.model_metadata_http, "get", lambda url, **k: _Resp(payload))
 
 
 def _clear_caches():

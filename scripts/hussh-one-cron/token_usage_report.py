@@ -177,12 +177,12 @@ def get_budget_credits(monthly_estimate):
     try:
         tok = subprocess.run(
             ["gcloud", "auth", "print-access-token", "--account=kushal@hushh.ai"],
-            capture_output=True, text=True, encoding="utf-8", timeout=30,
+            check=False, capture_output=True, text=True, encoding="utf-8", timeout=30,
         ).stdout.strip()
         if not tok:
             tok = subprocess.run(
                 ["gcloud", "auth", "application-default", "print-access-token"],
-                capture_output=True, text=True, encoding="utf-8", timeout=30,
+                check=False, capture_output=True, text=True, encoding="utf-8", timeout=30,
             ).stdout.strip()
         if not tok:
             result["error"] = "no gcloud token available"
@@ -198,7 +198,7 @@ def get_budget_credits(monthly_estimate):
                 ["curl", "-sS", "-K", cfg,
                  "-H", "x-goog-user-project: hushh-pda-uat", "--max-time", "20",
                  f"https://billingbudgets.googleapis.com/v1/billingAccounts/{acct}/budgets"],
-                capture_output=True, text=True, encoding="utf-8", timeout=30,
+                check=False, capture_output=True, text=True, encoding="utf-8", timeout=30,
             ).stdout
         finally:
             os.unlink(cfg)
@@ -280,7 +280,7 @@ def get_gcp_billing_data():
             return result
             
         # Table found! Let's query monthly spend
-        now = datetime.datetime.utcnow()
+        now = datetime.datetime.now(datetime.UTC)
         first_of_month = datetime.datetime(now.year, now.month, 1).strftime("%Y-%m-%d")
         
         query = f"""

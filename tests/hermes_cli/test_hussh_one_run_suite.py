@@ -44,7 +44,7 @@ class TestTheAuditorGuardActuallyImports:
     def test_it_is_not_importable_from_integrity(self):
         # Pin the fact that produced the bug, so a future move is a failing test
         # rather than a silent ImportError behind a guard clause.
-        import hermes_cli.hussh_one_pkm.integrity as integrity
+        from hermes_cli.hussh_one_pkm import integrity
 
         assert not hasattr(integrity, "assert_auditor_is_not_local")
 

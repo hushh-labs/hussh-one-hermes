@@ -158,7 +158,7 @@ def patch_pr_body(repo: str, pr_num: int, task_issue_num: int) -> bool:
             "--repo", repo,
             "--body-file", tf_name
         ]
-        rc_edit, out_edit = run_cmd(cmd_edit)
+        rc_edit, _out_edit = run_cmd(cmd_edit)
         return rc_edit == 0
     finally:
         if os.path.exists(tf_name):

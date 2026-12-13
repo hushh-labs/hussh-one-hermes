@@ -83,8 +83,8 @@ class TestMachineSection:
     ) -> None:
         from hermes_cli import hussh_one_host_metrics as host
 
-        monkeypatch.setattr(host, "host_hardware", lambda: {})
-        monkeypatch.setattr(host, "host_memory_sample", lambda: {})
+        monkeypatch.setattr(host, "host_hardware", dict)
+        monkeypatch.setattr(host, "host_memory_sample", dict)
         monkeypatch.setattr(host, "host_battery", lambda: {"present": False})
 
         section = resources.machine_section()
@@ -139,8 +139,8 @@ class TestModelsSection:
     ) -> None:
         from hermes_cli import hussh_one_lmstudio as lms
 
-        monkeypatch.setattr(lms, "loaded_models", lambda: [])
-        monkeypatch.setattr(lms, "host_memory", lambda: {})
+        monkeypatch.setattr(lms, "loaded_models", list)
+        monkeypatch.setattr(lms, "host_memory", dict)
 
         section = resources.models_section("a/one")
 

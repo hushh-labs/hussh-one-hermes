@@ -3276,9 +3276,9 @@ def set_config_value(key: str, value: str, force: bool = False):
     if key.strip().lower() == "model.provider" and isinstance(user_config.get("model"), dict):
         _new_model_provider = str(user_config["model"].get("provider") or "").strip().lower()
         if _previous_model_provider and _new_model_provider != _previous_model_provider:
-            clear_model_endpoint_credentials(user_config["model"], clear_base_url=True)
-            if not _route_notice:
-                _route_notice = "  (cleared the previous provider's model endpoint and transport settings)"
+            # stale_route_notice already resolved endpoint ownership before
+            # the write. Do not remove a target route or a retained proxy.
+            clear_model_endpoint_credentials(user_config["model"], clear_api_mode=False)
     from tools.mcp.models import drop_legacy_disabled_for_key
     for _note in _dropped_shadow_notes(user_config, key, legacy_key, drop_legacy_disabled_for_key):
         print(_note)

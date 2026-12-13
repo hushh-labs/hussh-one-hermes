@@ -209,7 +209,7 @@ def _load_cache():
     _cache_loaded = True
     if os.path.exists(CACHE_FILE):
         try:
-            with open(CACHE_FILE, "r", encoding="utf-8") as f:
+            with open(CACHE_FILE, "r", encoding="utf-8-sig") as f:
                 data = json.load(f)
             now = time.time()
             for k, v in data.items():

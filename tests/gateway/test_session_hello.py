@@ -306,9 +306,11 @@ def test_malformed_display_or_skin_config_falls_back_to_default_skin_for_ready_a
     monkeypatch.setattr(server, "_skin_resolution", {})
     monkeypatch.setattr(server, "_WS_ORPHAN_REAP_GRACE_S", 0)
 
-    assert server._skin_sig()[0] == "default"
+    from hermes_cli.brand import default_display_skin
+
+    assert server._skin_sig()[0] == default_display_skin()
     skin, etag = server.resolve_skin_with_etag()
-    assert skin["name"] == "default"
+    assert skin["name"] == default_display_skin()
     assert etag and etag == server.skin_etag(skin)
 
     sent = []
@@ -331,7 +333,7 @@ def test_malformed_display_or_skin_config_falls_back_to_default_skin_for_ready_a
     asyncio.run(ws_mod.handle_ws(FakeWS(), auth_identity={"user_id": "u"}))
     ready = sent[0]["params"]["payload"]
     assert sent[0]["params"]["type"] == "gateway.ready"
-    assert ready["skin"]["name"] == "default"
+    assert ready["skin"]["name"] == default_display_skin()
     assert ready["skin_etag"] == etag
 
 

@@ -62,23 +62,22 @@ def render(session_info: Mapping[str, Any]) -> str:
         return ""
 
     try:
-        from hermes_cli.hussh_one_routing import playbook as pb
-    except Exception:  # noqa: BLE001
+        from hermes_cli.hussh_one_routing.playbook import active_tactics
+    except Exception:
         logger.debug("playbook module unavailable", exc_info=True)
         return ""
 
     blocks = []
     for suite in LIVE_SUITES:
         try:
-            book = pb.load(model, suite)
-        except Exception:  # noqa: BLE001
+            active = active_tactics(model, suite)
+        except Exception:
             logger.debug("could not load playbook for %s/%s", model, suite)
             continue
-        active = book.active_bullets
         if not active:
             continue
         lines = [f"## {suite}"]
-        lines.extend(f"- {bullet.text}" for bullet in active)
+        lines.extend(f"- {text}" for text in active)
         blocks.append("\n".join(lines))
 
     if not blocks:
@@ -113,5 +112,5 @@ def register(ctx) -> None:
             position="after_memory",
             max_chars=MAX_CHARS,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("puppy-playbook section not registered: %s", exc)

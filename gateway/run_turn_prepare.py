@@ -186,7 +186,6 @@ def _session_override_snapshot(override: dict) -> dict:
         "max_tokens", "credential_pool", "request_overrides", "capabilities",
     )}
     runtime["capabilities"] = dict(runtime["capabilities"] or {})
-    runtime["_session_model_override"] = True
     return runtime
 
 
@@ -361,7 +360,6 @@ class GatewayTurnPrepareMixin:
 
         if override and skey:
             model, runtime_kwargs = self._apply_session_model_override(skey, model, runtime_kwargs)
-            runtime_kwargs["_session_model_override"] = True
         model = _normalize_google_runtime(model, runtime_kwargs, context="Gateway")
         # A channel's own provider or the session's /model replaced the route resolution fell back to.
         set_pending_primary_auth_failure(failure_for_route(primary_auth_failure, resolved_route, runtime_kwargs))

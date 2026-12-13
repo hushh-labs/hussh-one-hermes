@@ -125,7 +125,7 @@ def publish(status: RestartStatus, *, hermes_home: Optional[Path | str] = None) 
 def read_status(hermes_home: Optional[Path | str] = None) -> dict[str, Any]:
     """Current phase, or idle when nothing has published one."""
     try:
-        return json.loads(status_path(hermes_home).read_text(encoding="utf-8"))
+        return json.loads(status_path(hermes_home).read_text(encoding="utf-8-sig"))
     except Exception:
         return {"phase": PHASE_IDLE, "message": "Running.", "active_turns": 0}
 

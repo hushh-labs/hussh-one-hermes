@@ -319,7 +319,7 @@ showed.
 
 **What we verified directly**, with a live debug capture on the shim
 (`HUSSH_SHIM_CAPTURE_TOOLS=1`, temporary — do not leave this on, it writes
-full raw request bodies including conversation content to `/tmp`):
+full raw request bodies including conversation content to the system temporary directory):
 
 1. Captured ONE real, live VS Code Copilot agent-mode request against
    `gemini-3.1-pro-preview`, carrying Copilot's actual **86-tool manifest** —
@@ -369,12 +369,12 @@ fastest path to ground truth is the same debug capture used here:
    launchd job — a plain restart via the setup script won't pick up an env
    var change).
 2. Trigger the failing Copilot turn once in VS Code.
-3. Check `/tmp/hussh_shim_capture_*.json` for the raw request that failed —
+3. Check the `hussh_shim_capture_*.json` file named in the shim log for the raw request that failed —
    inspect its exact `tools` array against the real Vertex error message in
    `~/.hermes/logs/litellm-proxy.log`.
 4. **Remove the `HUSSH_SHIM_CAPTURE_TOOLS` line and restart again once done**
    — it writes full raw request bodies (including conversation content) to
-   `/tmp`, which is not something to leave running.
+   the system temporary directory. Delete the capture when you finish debugging.
 
 ---
 

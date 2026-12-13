@@ -215,7 +215,7 @@ def _resolve_whatsapp_import_paths(args) -> tuple[Path, Path]:
 def _resolve_whatsapp_import_node() -> str | None:
     from hermes_constants import find_node_executable
 
-    node = find_node_executable("node") or shutil.which("node")
+    node = find_node_executable("node")
     if node is not None:
         return node
     import pm
@@ -317,7 +317,7 @@ def _cmd_whatsapp_import(args) -> int:
         env=with_hermes_node_path(hermes_subprocess_env()),
         input=stdin_key,
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         check=False,
         timeout=600,
     )

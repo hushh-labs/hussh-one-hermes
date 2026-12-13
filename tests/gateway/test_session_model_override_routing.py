@@ -79,9 +79,10 @@ def _explode_runtime_resolution():
 
 
 def test_run_agent_prefers_session_override_over_global_runtime(monkeypatch):
-    monkeypatch.setattr(gateway_run, "_load_gateway_config", lambda: {})
-    monkeypatch.setattr(gateway_run, "load_dotenv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway_run, "_load_gateway_config", dict)
     monkeypatch.setattr(gateway_run, "_resolve_runtime_agent_kwargs", _explode_runtime_resolution)
+    monkeypatch.setattr(gateway_run, "_resolve_runtime_agent_kwargs_for_provider",
+                        lambda provider, **kwargs: {**_codex_override(), "provider": provider})
 
     fake_run_agent = types.ModuleType("run_agent")
     fake_run_agent.AIAgent = _CapturingAgent
@@ -99,7 +100,7 @@ def test_run_agent_prefers_session_override_over_global_runtime(monkeypatch):
     )
     session_key = "agent:main:local:dm"
     runner._session_model_overrides[session_key] = _codex_override()
-    runner._session_reasoning_overrides[session_key] = {"enabled": True, "effort": "high"}
+    runner._session_state(session_key).conversation.reasoning_override = {"enabled": True, "effort": "high"}
 
     result = asyncio.run(
         runner._run_agent(
@@ -123,9 +124,10 @@ def test_run_agent_prefers_session_override_over_global_runtime(monkeypatch):
 
 
 def test_session_override_normalizes_stale_claude_google_runtime(monkeypatch):
-    monkeypatch.setattr(gateway_run, "_load_gateway_config", lambda: {})
-    monkeypatch.setattr(gateway_run, "load_dotenv", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway_run, "_load_gateway_config", dict)
     monkeypatch.setattr(gateway_run, "_resolve_runtime_agent_kwargs", _explode_runtime_resolution)
+    monkeypatch.setattr(gateway_run, "_resolve_runtime_agent_kwargs_for_provider",
+                        lambda provider, **kwargs: {**_codex_override(), "provider": provider})
 
     runner = _make_runner()
     session_key = "agent:main:local:dm"
@@ -148,13 +150,15 @@ def test_session_override_normalizes_stale_claude_google_runtime(monkeypatch):
     assert runtime_kwargs["api_mode"] == "anthropic_messages"
     assert "aiplatform.googleapis.com" in runtime_kwargs["base_url"]
     assert runtime_kwargs["credential_pool"] is None
-    assert runtime_kwargs["_session_model_override"] is True
+    assert "_session_model_override" not in runtime_kwargs
 
 
 @pytest.mark.asyncio
 async def test_background_task_prefers_session_override_over_global_runtime(monkeypatch):
-    monkeypatch.setattr(gateway_run, "_load_gateway_config", lambda: {})
+    monkeypatch.setattr(gateway_run, "_load_gateway_config", dict)
     monkeypatch.setattr(gateway_run, "_resolve_runtime_agent_kwargs", _explode_runtime_resolution)
+    monkeypatch.setattr(gateway_run, "_resolve_runtime_agent_kwargs_for_provider",
+                        lambda provider, **kwargs: {**_codex_override(), "provider": provider})
 
     fake_run_agent = types.ModuleType("run_agent")
     fake_run_agent.AIAgent = _CapturingAgent
@@ -177,7 +181,7 @@ async def test_background_task_prefers_session_override_over_global_runtime(monk
     )
     session_key = runner._session_key_for_source(source)
     runner._session_model_overrides[session_key] = _codex_override()
-    runner._session_reasoning_overrides[session_key] = {"enabled": True, "effort": "high"}
+    runner._session_state(session_key).conversation.reasoning_override = {"enabled": True, "effort": "high"}
 
     await runner._run_background_task("say hello", source, "bg_test")
 

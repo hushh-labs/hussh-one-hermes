@@ -154,7 +154,7 @@ def _cmd_ladder(args) -> int:
               file=sys.stderr)
         return EXIT_ERROR
 
-    entries, manifest = C.load(corpus)
+    entries, _manifest = C.load(corpus)
     cases = [c for c in C.to_cases(entries) if c.reference_side][: args.limit]
     originals = {
         c.case_id: e.conflicted_text for c, e in zip(cases, entries)
@@ -246,7 +246,7 @@ def _cmd_loop(args) -> int:
         reflect = RF.make_reflector(
             model=args.judge, suite=LR.SUITE_ID, ask=None if args.judge else _no_judge
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"reflector refused: {exc}", file=sys.stderr)
         return EXIT_ERROR
 
@@ -256,7 +256,7 @@ def _cmd_loop(args) -> int:
     if args.control:
         inner = reflect
 
-        def reflect(failures, text):  # noqa: F811
+        def reflect(failures, text):
             return inner(L.shuffled_control(failures), text)
 
     print(f"\n{len(cases)} real session turns | "
@@ -328,7 +328,7 @@ def compact_case(case, compressor, *, replay_module=None):
 
     RP = replay_module
     if RP is None:
-        from hermes_cli.hussh_one_routing.exam import replay as RP  # noqa: N806
+        from hermes_cli.hussh_one_routing.exam import replay as RP
 
     # Measure before/after on the SAME basis (the messages body). case.tokens
     # is the whole request body including the tool catalog, and comparing it
@@ -412,7 +412,7 @@ def _cmd_replay(args) -> int:
 
     sizes = sorted(c.tokens for c in cases)
     print(f"{len(cases)} cases from {len({c.session_id for c in cases})} sessions")
-    print(f"  next-action mix: " + ", ".join(
+    print("  next-action mix: " + ", ".join(
         f"{name} {count}" for name, count in _top_tools(cases)
     ))
     print(f"  prompt tokens: median {sizes[len(sizes)//2]:,} max {sizes[-1]:,}")
@@ -478,9 +478,10 @@ def _cmd_replay(args) -> int:
     # structural validity cannot see a tactic about stalling or dead ends.
     playbook_text = ""
     if getattr(args, "playbook", False):
-        from plugins.puppy_playbook import render as render_playbook
+        from hermes_cli.plugins import render_system_prompt_sections
 
-        playbook_text = render_playbook({"model": args.model})
+        sections = render_system_prompt_sections({"model": args.model})
+        playbook_text = next((s.content for s in sections if s.id == "puppy-playbook"), "")
         print(f"  playbook: {len(playbook_text):,} chars injected"
               if playbook_text else
               "  playbook: nothing on file for this model; running without")
@@ -536,7 +537,7 @@ def _cmd_replay(args) -> int:
                       f"{compaction_meta['compaction_s']}s"
                       + (" (summary FELL BACK to deterministic drop)"
                          if compaction_meta["summary_fallback_used"] else ""))
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 # A compactor crash is a harness fault, never a model verdict.
                 verdict = RP.grade(case, chosen=None, arguments=None)
                 verdict.indeterminate = f"compaction_error: {exc}"[:120]
@@ -610,7 +611,7 @@ def _cmd_replay(args) -> int:
 
         try:
             current = H.loaded_context(args.model)
-        except Exception:  # noqa: BLE001
+        except Exception:
             current = None
         if current != pinned:
             interfered = True
@@ -863,7 +864,7 @@ def _first_call(turn):
     if isinstance(raw, str):
         try:
             raw = json.loads(raw)
-        except Exception:  # noqa: BLE001
+        except Exception:
             raw = {}
     return name, (raw if isinstance(raw, dict) else {})
 
@@ -921,7 +922,9 @@ def _cmd_quest(args) -> int:
     root.mkdir(parents=True, exist_ok=True)
 
     context = args.context or Q.QUEST_CONTEXT_LENGTH
-    repo = Path(__file__).resolve().parent.parent
+    from hermes_cli._startup_fast import project_root_str
+
+    repo = Path(project_root_str())
     hermes_bin = [sys.executable, "-m", "hermes_cli.main"]
 
     artifacts = Path(args.artifacts) if args.artifacts else (root / "runs.jsonl")
@@ -949,7 +952,7 @@ def _cmd_quest(args) -> int:
         else:
             try:
                 context_for_model = H.loaded_context(model)
-            except Exception as exc:  # noqa: BLE001 - a host we cannot probe
+            except Exception as exc:
                 print(f"[{model}] could not read the loaded context "
                       f"({type(exc).__name__}); recording it as unknown. Pass "
                       f"--context to declare it.", file=sys.stderr)

@@ -52,9 +52,7 @@ def format_report(report: str, *, dry_run: bool = False) -> str:
             "Hierarchy & Taxonomy", "Date Alignment", "Board Statistics",
             "No owner-scoped", "Total tasks in", "Start date", "Target date",
             "items scanned", "set on", "would set", "failed", "Warning",
-        )):
-            selected.append(plain)
-        elif selected and len(selected) < 18 and (plain.startswith(("•", "-", "⚠", "✓", "❌")) or "#" in plain):
+        )) or selected and len(selected) < 18 and (plain.startswith(("•", "-", "⚠", "✓", "❌")) or "#" in plain):
             selected.append(plain)
     if not selected:
         selected = [

@@ -333,8 +333,9 @@ registry.register(
     schema={
         "name": "hussh_one_source_bind",
         "description": (
-            "List or explicitly bind one already-mounted iCloud Drive, Google Drive, or local "
-            "folder for observe or manage authority. Binding requires fresh local approval."
+            "List bindings or bind one mounted folder for observe or manage access. Supported "
+            "sources are iCloud Drive, Google Drive and local folders. Binding requires fresh "
+            "local approval."
         ),
         "parameters": {
             "type": "object",
@@ -362,7 +363,9 @@ registry.register(
     toolset="hussh_one_sources",
     schema={
         "name": "hussh_one_source_scan",
-        "description": "Deterministically inventory metadata under one explicit read-only source binding.",
+        "description": (
+            "Inventory metadata deterministically under one explicit read-only binding."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -440,15 +443,15 @@ registry.register(
     schema={
         "name": "hussh_one_source_propose_knowledge",
         "description": (
-            "Create a reviewable PKM proposal containing only one derived fact or summary, "
-            "confidence, timestamp, and opaque provenance reference. Does not commit it."
+            "Propose one derived fact or summary for PKM review. Include confidence, "
+            "timestamp and an opaque provenance reference. Does not commit it."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "entry_id": {"type": "string"},
                 "kind": {"type": "string", "enum": ["fact", "summary"]},
-                "statement": {"type": "string", "maxLength": 4000},
+                "statement": {"type": "string", "description": "At most 4,000 characters."},
                 "confidence": {"type": "number", "minimum": 0, "maximum": 1},
                 "timestamp": {"type": "string"},
             },
@@ -466,7 +469,11 @@ registry.register(
     toolset="hussh_one_sources",
     schema={
         "name": "hussh_one_source_propose_memory_sync",
-        "description": "Propose synchronization of one opaque, provider-neutral item control record into private SourceLibraryMemoryV2. No path, title, provider id, hash, extract, or source bytes enter PKM.",
+        "description": (
+            "Propose syncing one opaque item control record to private SourceLibraryMemoryV2. "
+            "The record is provider-neutral. No path, title, provider id, hash, extract, or "
+            "source bytes enter PKM."
+        ),
         "parameters": {
             "type": "object",
             "properties": {"entry_id": {"type": "string"}},
@@ -485,8 +492,8 @@ registry.register(
     schema={
         "name": "hussh_one_source_commit_knowledge",
         "description": (
-            "After fresh owner approval, commit one still-current Source Library proposal "
-            "to source_library.knowledge through the encrypted PKM lifecycle."
+            "Commit one current Source Library proposal after fresh owner approval. Use the "
+            "encrypted PKM lifecycle for source_library.knowledge."
         ),
         "parameters": {
             "type": "object",
@@ -505,7 +512,11 @@ registry.register(
     toolset="hussh_one_sources",
     schema={
         "name": "hussh_one_source_propose_file_operation",
-        "description": "Create a revision-pinned proposal to create, rename, move, overwrite, or Trash one provider-owned file. This never executes the change.",
+        "description": (
+            "Propose one revision-pinned change to a provider-owned file. Supported "
+            "operations are create, rename, move, overwrite and Trash. This never executes "
+            "the change."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -516,7 +527,7 @@ registry.register(
                 "entry_id": {"type": "string"},
                 "source_id": {"type": "string"},
                 "destination_relative_path": {"type": "string"},
-                "content": {"type": "string", "maxLength": 256000},
+                "content": {"type": "string", "description": "At most 256,000 UTF-8 bytes."},
             },
             "required": ["operation_kind"],
             "additionalProperties": False,
@@ -532,7 +543,10 @@ registry.register(
     toolset="hussh_one",
     schema={
         "name": "hussh_one_source_commit_file_operation",
-        "description": "Execute one still-current Source Library file proposal after fresh local owner approval and revision revalidation.",
+        "description": (
+            "Execute one approved Source Library file proposal. Require fresh local owner "
+            "approval and revalidate the revision first."
+        ),
         "parameters": {
             "type": "object",
             "properties": {"proposal_id": {"type": "string"}},
@@ -572,7 +586,11 @@ registry.register(
     toolset="hussh_one_sources",
     schema={
         "name": "hussh_one_source_share",
-        "description": "Inspect bound share targets and active provider exposure, or create a reviewable object-level publish/revocation proposal. Never changes ACLs or executes a file mutation.",
+        "description": (
+            "Inspect bound share targets and active provider exposure. Propose object-level "
+            "publication or revocation for review. Never changes ACLs or executes a file "
+            "mutation."
+        ),
         "parameters": {
             "type": "object",
             "properties": _SHARE_PROPERTIES,
@@ -589,7 +607,10 @@ registry.register(
     toolset="hussh_one",
     schema={
         "name": "hussh_one_source_share_admin",
-        "description": "Bind an owner-approved mounted share target or execute one approved share/revocation proposal. Provider audience labels are unverified declarations.",
+        "description": (
+            "Bind an owner-approved mounted share target. Or execute one approved share or "
+            "revocation proposal. Provider audience labels are unverified declarations."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -617,10 +638,14 @@ registry.register(
     toolset="hussh_one",
     schema={
         "name": "ask_source_library_steward",
-        "description": "Use naturally for requests to find, organize, manage, or share information in owner-bound iCloud Drive, Google Drive, or local Source Library roots. The bounded Steward can inspect and propose; only the parent can bind or execute after fresh approval.",
+        "description": (
+            "Help find, organize, manage, or share data in owner-bound Source Library roots. "
+            "Use for iCloud Drive, Google Drive and local roots. The bounded Steward can "
+            "inspect and propose; only the parent can bind or execute after fresh approval."
+        ),
         "parameters": {
             "type": "object",
-            "properties": {"request": {"type": "string", "maxLength": 4000}},
+            "properties": {"request": {"type": "string", "description": "At most 4,000 characters."}},
             "required": ["request"],
             "additionalProperties": False,
         },
@@ -636,16 +661,16 @@ registry.register(
     schema={
         "name": "ask_file_steward",
         "description": (
-            "Use when answering the user requires information from an explicitly bound "
-            "local Source Library, iCloud Drive, or Google Drive folder: document research, "
-            "source-derived facts, or source-derived preferences. Compatibility alias for the Source Library "
-            "Steward leaf with only the local hussh_one_sources toolset. It cannot access "
-            "generic files, credentials, provider accounts, or delegation; do not use it for "
-            "generic PKM updates or provider ACL/permission changes."
+            "Research documents, facts or source-derived preferences in bound folders. Sources "
+            "include the local Source Library, iCloud Drive and Google Drive. Compatibility "
+            "alias for the Source Library Steward leaf with only the local hussh_one_sources "
+            "toolset. It cannot access generic files, credentials, provider accounts, or "
+            "delegation; do not use it for generic PKM updates or provider ACL/permission "
+            "changes."
         ),
         "parameters": {
             "type": "object",
-            "properties": {"request": {"type": "string", "maxLength": 4000}},
+            "properties": {"request": {"type": "string", "description": "At most 4,000 characters."}},
             "required": ["request"],
             "additionalProperties": False,
         },

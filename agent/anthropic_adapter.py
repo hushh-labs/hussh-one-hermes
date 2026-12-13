@@ -649,8 +649,8 @@ def _vertex_region_from_base_url(base_url: Optional[str]) -> Optional[str]:
 def build_anthropic_provider_client(
     provider: Optional[str],
     api_key,
-    base_url: str = None,
-    timeout: float = None,
+    base_url: str | None = None,
+    timeout: float | None = None,
     *,
     drop_context_1m_beta: bool = False,
     project_id: Optional[str] = None,
@@ -660,13 +660,9 @@ def build_anthropic_provider_client(
     """Build the Anthropic SDK client appropriate for a provider profile."""
     if should_use_anthropic_vertex(provider, api_key, base_url):
         inferred_region = region or _vertex_region_from_base_url(base_url)
-        kwargs = {
-            "project_id": project_id,
-            "region": inferred_region,
-        }
-        if timeout is not None:
-            kwargs["timeout"] = timeout
-        return build_anthropic_vertex_client(**kwargs)
+        if timeout is None:
+            return build_anthropic_vertex_client(project_id=project_id, region=inferred_region)
+        return build_anthropic_vertex_client(project_id=project_id, region=inferred_region, timeout=timeout)
     return build_anthropic_client(
         api_key,
         base_url,
@@ -681,7 +677,7 @@ def build_anthropic_vertex_client(
     project_id: Optional[str] = None,
     region: Optional[str] = None,
     base_url: Optional[str] = None,
-    timeout: float = None,
+    timeout: float | None = None,
 ):
     """Create an AnthropicVertex client for GCP Vertex AI Claude models.
 

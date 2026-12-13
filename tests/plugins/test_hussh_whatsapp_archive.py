@@ -129,6 +129,26 @@ def test_archive_tools_refused_inside_whatsapp_container(tmp_path, monkeypatch):
         reset_memory_dir_override(tok)
 
 
+def test_archive_refuses_unknown_scope_and_outbound_only_scope(monkeypatch):
+    from gateway import session_context
+    from gateway.outbound.send import reset_outbound_send_lock, set_outbound_send_lock
+
+    token = set_outbound_send_lock("one-chat")
+    try:
+        with pytest.raises(archive.OwnerPlaneOnlyError):
+            archive.assert_owner_plane()
+    finally:
+        reset_outbound_send_lock(token)
+    archive.assert_owner_plane()
+
+    def unavailable():
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr(session_context, "session_is_restricted", unavailable)
+    with pytest.raises(archive.OwnerPlaneOnlyError, match="Cannot verify"):
+        archive.assert_owner_plane()
+
+
 def test_containers_schema_and_legacy_capsules_compat():
     assert "hussh_whatsapp_archive" in DEFAULT_CONTAINER_DISABLED_TOOLSETS
 
@@ -360,9 +380,12 @@ def test_hermes_whatsapp_import_cli_end_to_end(tmp_path, monkeypatch):
     import shutil
     import zipfile
 
-    if not shutil.which("node"):
+    node = shutil.which("node")
+    if not node:
         pytest.skip("node not installed")
 
+    # Exercise the real importer without provisioning a new runtime in the test profile.
+    monkeypatch.setattr("hermes_constants.find_node_executable", lambda name: node if name == "node" else None)
     from hermes_cli.main_platform_setup import cmd_whatsapp
     from hermes_cli.subcommands.whatsapp import build_whatsapp_parser
 

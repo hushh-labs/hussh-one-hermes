@@ -217,14 +217,14 @@ def hermes_home() -> Path:
 def _parse_iso(value: str) -> Optional[float]:
     try:
         return datetime.fromisoformat(value).timestamp()
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
 def _load_jobs(jobs_path: Path) -> dict:
     try:
-        payload = json.loads(Path(jobs_path).read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
+        payload = json.loads(Path(jobs_path).read_text(encoding="utf-8-sig"))
+    except Exception:
         return {}
     return {str(j.get("id")): j for j in payload.get("jobs") or [] if j.get("id")}
 
@@ -235,7 +235,7 @@ def _tool_calls(raw: Any) -> list:
         return []
     try:
         calls = json.loads(raw) if isinstance(raw, str) else raw
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     out = []
     for call in calls or []:
@@ -247,7 +247,7 @@ def _tool_calls(raw: Any) -> list:
         if isinstance(args, str):
             try:
                 args = json.loads(args)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 args = {"__raw__": args}
         out.append((name, args if isinstance(args, dict) else {}))
     return out
@@ -259,7 +259,7 @@ def _tool_calls_with_ids(raw: Any) -> list:
         return []
     try:
         calls = json.loads(raw) if isinstance(raw, str) else raw
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
     out = []
     for call in calls or []:
@@ -271,7 +271,7 @@ def _tool_calls_with_ids(raw: Any) -> list:
         if isinstance(args, str):
             try:
                 args = json.loads(args)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 args = {"__raw__": args}
         call_id = str((call or {}).get("call_id") or (call or {}).get("id") or "")
         out.append((name, args if isinstance(args, dict) else {}, call_id))
@@ -289,7 +289,7 @@ def _write_succeeded(result_text: str) -> bool:
         return False
     try:
         payload = json.loads(result_text)
-    except Exception:  # noqa: BLE001
+    except Exception:
         return False
     if not isinstance(payload, dict) or payload.get("error"):
         return False
@@ -330,7 +330,7 @@ def _script_output(output_dir: Path, job_id: str, claimed: float, finished: Opti
         mtime = path.stat().st_mtime
         if low <= mtime <= high:
             return _strip_saved_output_preamble(
-                path.read_text(encoding="utf-8", errors="replace")
+                path.read_text(encoding="utf-8-sig", errors="replace")
             )
         if mtime < low:
             break
@@ -342,7 +342,7 @@ def _strip_saved_output_preamble(text: str) -> str:
     '---' rule before the stdout it delivered. The owner never sees that block;
     the contract must not grade it."""
     if text.lstrip().startswith("# Cron Job:"):
-        head, sep, rest = text.partition("\n---\n")
+        _head, sep, rest = text.partition("\n---\n")
         if sep:
             return rest.strip("\n")
     return text
@@ -785,7 +785,7 @@ def report(
     from hermes_cli.hussh_one_pkm.judge_queue import ingest
     from hermes_cli.hussh_one_routing import stats
 
-    identity = json.loads(Path(identity_path).read_text(encoding="utf-8"))
+    identity = json.loads(Path(identity_path).read_text(encoding="utf-8-sig"))
     graded = ingest(
         out_dir=Path(out_dir), judge_label=judge_label, seal_path=Path(seal_path)
     )

@@ -2262,6 +2262,7 @@ def register(ctx):
 
 - Return the text to show. `print()` writes to the gateway's stdout, and the user never sees it.
 - Take the session's working directory from `agent.runtime_cwd.resolve_agent_cwd()`, not `os.getcwd()`, which is the gateway's own directory. Resolve relative paths against it.
+- Check `gateway.session_context.session_is_restricted()` before reading owner-wide records such as the WhatsApp archive. A restricted session has an outbound destination lock or a scoped memory directory. Refuse owner-wide access if the check fails. A false result alone grants no access.
 - Read session identity with `get_session_env("HERMES_SESSION_PLATFORM")`, `get_session_env("HERMES_SESSION_CHAT_ID")` and the other `HERMES_SESSION_*` names, not `os.environ`. Import the function itself with `from gateway.session_context import get_session_env`: that name is the public seam, and `hermes plugins validate` reports `import gateway.session_context` as a private import.
 - For "who asked this turn" (authorization, provenance), read `HERMES_SESSION_ACTOR_ID` / `HERMES_SESSION_ACTOR_NAME`. Both are empty when the turn has no single actor (another member's message joined it), in process and in a terminal or `execute_code` child alike, so treat empty as nobody in particular. `HERMES_SESSION_USER_ID` is the session route, and it is empty in a shared chat (Telegram observe mode), so code that rebuilds a delivery target from it stays on the shared conversation.
 
@@ -2775,6 +2776,10 @@ dependencies still do.
 :::tip
 This guide covers **general plugins** (tools, hooks, slash commands, CLI commands). The sections below sketch the authoring pattern for each specialized plugin type; each links to its full guide for field reference and examples.
 :::
+
+### Read active model tactics
+
+`hermes_cli.hussh_one_routing.playbook.active_tactics(model, suite)` returns an immutable tuple of active instruction strings for one model and evaluation suite in the current profile. The Puppy playbook plugin uses this when rendering a session prompt. An absent or mismatched record returns an empty tuple. Review history, retired instructions and writable records stay private to the trainer.
 
 ## Specialized plugin types
 

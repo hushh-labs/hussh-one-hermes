@@ -33,7 +33,7 @@ SIGNATURE = "Automatically initiated by Board Sync watchdog"
 
 
 def gh(args: list[str], timeout: int = 60) -> str:
-    p = subprocess.run(["gh", *args], text=True, encoding="utf-8", capture_output=True, timeout=timeout)
+    p = subprocess.run(["gh", *args], check=False, text=True, encoding="utf-8", capture_output=True, timeout=timeout)
     if p.returncode != 0:
         raise RuntimeError(p.stderr.strip() or p.stdout.strip())
     return p.stdout
@@ -84,7 +84,7 @@ def main() -> int:
             try:
                 gh(["project", "item-delete", str(PROJECT_NUMBER), "--owner", OWNER, "--id", item_id])
                 deboarded += 1
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 print(f"  ! deboard #{num} failed: {exc}", file=sys.stderr)
         # 2. close the issue
         try:
@@ -94,7 +94,7 @@ def main() -> int:
                 "has been disabled to stop board bloat."])
             closed += 1
             print(f"\u2713 closed #{num}  {title}")
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             print(f"  ! close #{num} failed: {exc}", file=sys.stderr)
 
     print(f"\n# {'DRY-RUN' if dry else 'APPLIED'}: {len(issues)} watchdog issues "

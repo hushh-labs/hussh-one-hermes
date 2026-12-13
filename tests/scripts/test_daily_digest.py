@@ -4,7 +4,7 @@
 import importlib.util
 import json
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 spec=importlib.util.spec_from_file_location('daily_digest',Path(__file__).resolve().parents[2]/'scripts/hussh-one-cron/daily_digest.py')
@@ -13,7 +13,7 @@ D=importlib.util.module_from_spec(spec); spec.loader.exec_module(D)
 
 def test_failed_latest_run_cannot_reuse_success_report(tmp_path):
     (tmp_path/'cron').mkdir()
-    now=datetime(2026,9,11,12,tzinfo=timezone.utc)
+    now=datetime(2026,9,11,12,tzinfo=UTC)
     jobs=[{'id':i,'name':i,'last_status':'ok','last_run_at':now.isoformat()} for i in D.SOURCES]
     (tmp_path/'cron/jobs.json').write_text(json.dumps({'jobs':jobs}))
     con=sqlite3.connect(tmp_path/'cron/executions.db')
@@ -50,7 +50,7 @@ def test_missing_ledger_and_old_job_are_not_healthy(tmp_path):
 
 def test_no_agent_report_ignores_scheduler_preamble(tmp_path):
     (tmp_path/'cron').mkdir()
-    now=datetime(2026,9,11,12,tzinfo=timezone.utc)
+    now=datetime(2026,9,11,12,tzinfo=UTC)
     jobs=[{'id':i,'name':i,'last_status':'ok','last_run_at':now.isoformat(), 'no_agent': i == D.SOURCES[0]} for i in D.SOURCES]
     (tmp_path/'cron/jobs.json').write_text(json.dumps({'jobs':jobs}))
     con=sqlite3.connect(tmp_path/'cron/executions.db')

@@ -847,7 +847,7 @@ async def _start_gateway_run_runner(runner, _signal_initiated_shutdown: list) ->
                              _shutdown_gateway_health_export, _shutdown_mcp_servers_nonblocking)
     # Schedule optional MCP discovery in the background so slow/unreachable MCP servers (which can
     # block up to 120s) never delay WhatsApp, API health checks, or other channels from starting.
-    def _log_mcp_discovery_result(task: "asyncio.Task[Any]") -> None:
+    def _log_mcp_discovery_result(task: asyncio.Task[Any]) -> None:
         if task.cancelled():
             return
         try:

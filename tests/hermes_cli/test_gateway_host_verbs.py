@@ -204,7 +204,7 @@ def test_named_profile_restart_all_with_host_down_restarts_the_default_root(monk
 
     spawned: list[tuple[list[str], dict]] = []
     monkeypatch.setattr(gw.subprocess, "Popen",
-                        lambda cmd, **kw: spawned.append((cmd, kw)) or SimpleNamespace())
+                        lambda cmd, **kw: spawned.append((cmd, kw)) or SimpleNamespace(pid=51723))
 
     gw._restart_all(system=False)
 

@@ -145,12 +145,12 @@ class TestRunGuard:
         def _explode(*args, **kwargs):
             raise AssertionError("must not spawn a missing binary")
 
-        monkeypatch.setattr(host_metrics.shutil, "which", lambda _name: None)
+        monkeypatch.setattr("hermes_platform.resolver.core.shutil.which", lambda _name: None)
         monkeypatch.setattr(subprocess, "run", _explode)
         assert host_metrics._run(["sysctl", "-n", "hw.model"]) == ""
 
     def test_nonzero_exit_yields_empty(self, monkeypatch) -> None:
-        monkeypatch.setattr(host_metrics.shutil, "which", lambda name: "/usr/sbin/" + name)
+        monkeypatch.setattr("hermes_platform.resolver.core.shutil.which", lambda name: "/usr/sbin/" + name)
         monkeypatch.setattr(
             subprocess,
             "run",
@@ -162,7 +162,7 @@ class TestRunGuard:
         def _timeout(*args, **kwargs):
             raise subprocess.TimeoutExpired(cmd="sysctl", timeout=3)
 
-        monkeypatch.setattr(host_metrics.shutil, "which", lambda name: "/usr/sbin/" + name)
+        monkeypatch.setattr("hermes_platform.resolver.core.shutil.which", lambda name: "/usr/sbin/" + name)
         monkeypatch.setattr(subprocess, "run", _timeout)
         assert host_metrics._run(["sysctl", "-n", "hw.model"]) == ""
 

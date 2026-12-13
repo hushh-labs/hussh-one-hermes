@@ -244,7 +244,7 @@ def write_envelope(path: Path, envelope: LocalVaultEnvelope) -> None:
 
 def read_envelope(path: Path) -> LocalVaultEnvelope:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
         return LocalVaultEnvelope(
             schema_version=int(payload["schema_version"]),
             user_id=str(payload["user_id"]),

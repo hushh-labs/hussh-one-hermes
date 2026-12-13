@@ -81,6 +81,14 @@ jobs:
           test-environment: 'true'
           prune-python-cache: true
 
+      - name: Fetch the pinned tree for the distribution audit
+        # The audit diffs two trees. Fetching all branches and tags on all
+        # six shards can cost the last shard its cleanup time.
+        run: |
+          base=$("$HERMES_PYTHON" -c 'import tomllib; print(tomllib.load(open("LICENSES/attribution.toml", "rb"))["provenance"]["upstream_base_commit"])')
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --no-tags --depth=1 origin "$base"
+
       - name: Check SQLite runs WAL
         # Hermes picks DELETE journal mode on a SQLite with the WAL-reset
         # bug. If the PM-pinned interpreter links one, every WAL test silently

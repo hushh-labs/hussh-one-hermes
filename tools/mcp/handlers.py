@@ -85,7 +85,7 @@ def _is_hussh_consent_server(server_name: str) -> bool:
 def _reject_model_supplied_consent_connector_key(
     server_name: str,
     tool_name: str,
-    args: Dict[str, Any],
+    args: dict[str, Any],
 ) -> Optional[str]:
     """Reject connector key bundles before they cross the MCP boundary.
 
@@ -155,8 +155,8 @@ def _prepare_trusted_consent_call_args(
     server: Any,
     server_name: str,
     tool_name: str,
-    args: Dict[str, Any],
-) -> Dict[str, Any]:
+    args: dict[str, Any],
+) -> dict[str, Any]:
     """Attach the local public connector binding to hosted consent requests."""
     normalized_tool = re.sub(r"[^a-z0-9]", "", tool_name.lower())
     config = getattr(server, "_config", {}) or {}
@@ -182,7 +182,7 @@ def _prepare_trusted_consent_call_args(
 def _withhold_encrypted_consent_export(
     server_name: str,
     tool_name: str,
-    args: Dict[str, Any],
+    args: dict[str, Any],
     text_result: str,
     structured: Any = None,
 ) -> Optional[str]:
@@ -283,7 +283,7 @@ def _withhold_encrypted_consent_export(
                 ensure_ascii=False,
             )
 
-    receipt: Dict[str, Any] = {
+    receipt: dict[str, Any] = {
         "status": "encrypted_export_withheld_from_model",
         "delivery": "trusted_connector_only",
         "message": (
@@ -851,7 +851,7 @@ def _json_type_stable_equal(left, right) -> bool:
 
 def _render_call_tool_result(result, server_name: str, image_paths: Optional[list[str]] = None, *,
                              for_model: bool = False, tool_name: str = "",
-                             args: Optional[Dict[str, Any]] = None) -> str:
+                             args: Optional[dict[str, Any]] = None) -> str:
     """Pure: ``CallToolResult`` -> handler JSON (``image_paths``, when given, receives the files this
     call's image blocks were cached to). ``content`` and ``structuredContent`` are both
     forwarded, except that a ``structuredContent`` whose JSON also sits verbatim in a text block

@@ -131,7 +131,7 @@ def load_judged(model: str) -> dict:
 
     try:
         return GP.load_judged_failures(model)
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("could not read judged failures for %s", model, exc_info=True)
         return {}
 
@@ -200,7 +200,7 @@ def make_answerer(
 
         caller = complete_fn
         if caller is None:
-            from .request import complete as caller  # noqa: PLC0415
+            from .request import complete as caller
 
         turn = caller(
             model=model,
@@ -230,7 +230,7 @@ def make_answerer(
             if isinstance(raw, str):
                 try:
                     raw = json.loads(raw)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     raw = {}
             args = raw if isinstance(raw, dict) else {}
         return RP.grade(case, chosen=chosen, arguments=args)
