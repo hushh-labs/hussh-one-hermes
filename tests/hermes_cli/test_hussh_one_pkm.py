@@ -707,7 +707,7 @@ def test_lock_with_workstation_defaults_off_and_reads_config(
     from hermes_cli import config as hermes_config
     from hermes_cli.hussh_one_pkm import bridge as bridge_module
 
-    monkeypatch.setattr(hermes_config, "load_config_readonly", lambda: {})
+    monkeypatch.setattr(hermes_config, "load_config_readonly", dict)
     assert bridge_module._configured_lock_with_workstation() is False
     monkeypatch.setattr(
         hermes_config,

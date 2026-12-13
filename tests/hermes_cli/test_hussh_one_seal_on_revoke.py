@@ -39,7 +39,7 @@ class _SealStatusHttp:
 
     def post(self, url: str, **_kwargs):
         self.calls.append(f"POST {url}")
-        return SimpleNamespace(status_code=200, json=lambda: {})
+        return SimpleNamespace(status_code=200, json=dict)
 
 
 def _identity_for_status(tmp_path: Path, http) -> HusshIdentityClient:

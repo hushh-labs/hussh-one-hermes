@@ -346,7 +346,7 @@ class PuppyInferenceRelay:
             models = available[:_MAX_CATALOG_MODELS]
             if selected in available and selected not in models:
                 models = sorted([*models[:-1], selected])
-        except Exception:  # noqa: BLE001 - no local endpoint details leave the device
+        except Exception:
             models = []
         default_model = _reportable_model(self.model)
         if default_model not in models:
@@ -665,7 +665,7 @@ class PuppyInferenceRelay:
                 round((time.monotonic() - started) * 1000), local_events,
                 reasoning.frames,
             )
-        except Exception as exc:  # noqa: BLE001 - do not disclose local endpoint or credentials
+        except Exception as exc:
             logger.warning(
                 "puppy_inference.failed elapsed_ms=%s reason=%s",
                 round((time.monotonic() - started) * 1000), type(exc).__name__,
@@ -698,7 +698,7 @@ class PuppyInferenceRelay:
         async def infer(frame: dict[str, Any]) -> None:
             try:
                 await self._infer(frame, websocket)
-            except Exception as exc:  # noqa: BLE001 - keep the private endpoint off the wire
+            except Exception as exc:
                 logger.warning("puppy_inference.dispatch_failed reason=%s", type(exc).__name__)
                 await websocket.send(json.dumps({
                     "type": "inference.error",

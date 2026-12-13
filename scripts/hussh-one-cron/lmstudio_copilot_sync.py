@@ -52,7 +52,7 @@ def run() -> int:
     configured = []
     for path in _config_paths():
         try:
-            data = helper.json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+            data = helper.json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else []
         except (OSError, helper.json.JSONDecodeError):
             continue
         if not isinstance(data, list):
@@ -89,7 +89,7 @@ def run() -> int:
             api_key=os.environ.get("LM_API_KEY"),
             timeout=5.0,
         )
-    except Exception as exc:  # noqa: BLE001 - LM Studio may be offline
+    except Exception as exc:
         print(f"LM Studio Copilot sync skipped: {type(exc).__name__}", file=sys.stderr)
         return 0
 

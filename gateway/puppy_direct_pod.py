@@ -239,7 +239,7 @@ def _pin_endpoint(
         raise DirectPodRefused("Owner pod endpoint version is invalid")
     path = profile_home / "hussh-one" / "puppy-pod-pin.json"
     if path.exists():
-        previous = _object(json.loads(path.read_text(encoding="utf-8")))
+        previous = _object(json.loads(path.read_text(encoding="utf-8-sig")))
         prior_version = previous.get("endpointVersion")
         if (
             type(prior_version) is not int
@@ -558,7 +558,7 @@ class PuppyDirectPodRelay:
         if path is None:
             return None
         try:
-            value = json.loads(path.read_text(encoding="utf-8"))
+            value = json.loads(path.read_text(encoding="utf-8-sig"))
             return value if isinstance(value, dict) else None
         except (OSError, ValueError):
             return None

@@ -541,7 +541,7 @@ def _discover_repo_themes() -> list:
     result = []
     for theme_file in sorted(themes_dir.glob("*.yaml")):
         try:
-            data = yaml.safe_load(theme_file.read_text(encoding="utf-8"))
+            data = yaml.safe_load(theme_file.read_text(encoding="utf-8-sig"))
         except Exception:
             continue
         normalised = _normalise_theme_definition(data)

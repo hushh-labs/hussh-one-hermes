@@ -179,7 +179,7 @@ def _emitted_tool_call(turn: Turn) -> bool:
     if not turn.tool_calls:
         return False
     first = turn.tool_calls[0] or {}
-    return bool(((first.get("function") or {}).get("name")))
+    return bool((first.get("function") or {}).get("name"))
 
 
 def _parses_as_json(text: str) -> bool:

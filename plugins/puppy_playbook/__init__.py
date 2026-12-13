@@ -63,7 +63,7 @@ def render(session_info: Mapping[str, Any]) -> str:
 
     try:
         from hermes_cli.hussh_one_routing import playbook as pb
-    except Exception:  # noqa: BLE001
+    except Exception:
         logger.debug("playbook module unavailable", exc_info=True)
         return ""
 
@@ -71,7 +71,7 @@ def render(session_info: Mapping[str, Any]) -> str:
     for suite in LIVE_SUITES:
         try:
             book = pb.load(model, suite)
-        except Exception:  # noqa: BLE001
+        except Exception:
             logger.debug("could not load playbook for %s/%s", model, suite)
             continue
         active = book.active_bullets
@@ -113,5 +113,5 @@ def register(ctx) -> None:
             position="after_memory",
             max_chars=MAX_CHARS,
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         logger.warning("puppy-playbook section not registered: %s", exc)

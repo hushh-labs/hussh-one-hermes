@@ -195,7 +195,7 @@ class Seal:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Seal":
+    def from_dict(cls, data: dict[str, Any]) -> Seal:
         return cls(
             version=int(data.get("version") or 0),
             run_id=str(data.get("run_id") or ""),
@@ -258,7 +258,9 @@ def source_hashes(package_dir: Optional[Path | str] = None) -> dict[str, str]:
     # pointing at a temp dir must not have real repo files silently folded in,
     # which would make its seal depend on files it never wrote.
     if package_dir is None:
-        repo_root = Path(__file__).resolve().parents[2]
+        from hermes_cli._startup_fast import project_root_str
+
+        repo_root = Path(project_root_str())
         for rel in SEALED_REPO_SOURCES:
             hashes[rel] = _hash_file(repo_root / rel)
     return hashes
@@ -301,7 +303,7 @@ def write_seal(seal: Seal, path: Path | str) -> Path:
 
 def read_seal(path: Path | str) -> Optional[Seal]:
     try:
-        return Seal.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+        return Seal.from_dict(json.loads(Path(path).read_text(encoding="utf-8-sig")))
     except Exception:
         return None
 

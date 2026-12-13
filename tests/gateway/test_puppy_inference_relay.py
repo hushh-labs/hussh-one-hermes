@@ -117,9 +117,9 @@ def test_direct_profile_uses_selected_local_model_and_refuses_cloud_fallback():
 # refuses a capability it lacks BEFORE the local model is called.
 # --------------------------------------------------------------------------- #
 
-import json as json_module  # noqa: E402
+import json as json_module
 
-import gateway.puppy_inference_relay as relay_mod  # noqa: E402
+import gateway.puppy_inference_relay as relay_mod
 
 _ENDPOINT = "http://127.0.0.1:1234/v1"
 _LOCAL_KEY = "local-model-secret-key"

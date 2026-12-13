@@ -17,7 +17,7 @@ def test_launchd_migration_retires_cross_service_heartbeat(tmp_path, action):
     result = subprocess.run(
         ["bash", "scripts/hussh-one-supervisor.sh", action, "--manager", "launchd",
          "--dry-run", "--clean-conflicts"],
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
+        check=False, cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr
     actions = result.stdout.splitlines()
@@ -36,7 +36,7 @@ def test_other_operations_do_not_disable_launchd_jobs(tmp_path, manager, action)
     result = subprocess.run(
         ["bash", "scripts/hussh-one-supervisor.sh", action, "--manager", manager,
          "--dry-run", "--clean-conflicts"],
-        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
+        check=False, cwd=ROOT, env=env, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr
     assert "launchctl disable " not in result.stdout

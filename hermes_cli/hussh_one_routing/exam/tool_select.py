@@ -158,7 +158,7 @@ def check_arguments_validate(
         jsonschema.validate(instance=arguments, schema=schema)
     except ImportError:  # pragma: no cover
         return Outcome("arguments_valid", SKIP, "jsonschema unavailable")
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         message = str(exc).splitlines()[0] if str(exc) else "schema violation"
         return Outcome("arguments_valid", FAIL, message[:160])
     return Outcome("arguments_valid", PASS)

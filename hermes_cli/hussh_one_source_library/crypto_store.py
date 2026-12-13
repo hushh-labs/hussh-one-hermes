@@ -81,7 +81,7 @@ class SourcePlaneCrypto:
             info=(
                 f"{purpose}\x00{self.profile_id}\x00{self.user_id}"
                 f"\x00{self.device_id if schema_version == 2 else ''}"
-            ).encode("utf-8"),
+            ).encode(),
         ).derive(key_material)
 
     def aad(
@@ -167,7 +167,7 @@ class EncryptedSourceStore:
             if not self.state_path.exists():
                 return self.empty_state()
             try:
-                envelope = json.loads(self.state_path.read_text(encoding="utf-8"))
+                envelope = json.loads(self.state_path.read_text(encoding="utf-8-sig"))
                 value = json.loads(
                     self.crypto.open(
                         envelope, purpose="catalog", identifier="state"
@@ -220,7 +220,7 @@ class EncryptedSourceStore:
             raise SourceStoreError("The artifact identifier is invalid.")
         path = self.artifact_root / f"{artifact_id}.enc.json"
         try:
-            envelope = json.loads(path.read_text(encoding="utf-8"))
+            envelope = json.loads(path.read_text(encoding="utf-8-sig"))
             payload = json.loads(
                 self.crypto.open(
                     envelope, purpose="artifact", identifier=artifact_id

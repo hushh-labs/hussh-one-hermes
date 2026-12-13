@@ -13,7 +13,7 @@ __all__ = [
     "SOURCE_LIBRARY_STEWARD_CONTRACT",
     "ReadLimits",
     "ScanLimits",
-    "SourceLibraryPkmService",
     "SourceLibraryMemoryV2",
+    "SourceLibraryPkmService",
     "SourceLibraryService",
 ]

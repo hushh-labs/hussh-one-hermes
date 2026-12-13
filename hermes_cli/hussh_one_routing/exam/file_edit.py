@@ -250,13 +250,13 @@ def parse_arguments(raw: Any) -> dict:
     if isinstance(raw, str):
         try:
             parsed = json.loads(raw)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return {}
         return parsed if isinstance(parsed, dict) else {}
     return {}
 
 
-_LINE_PREFIX = re.compile(r"^\s*\d+\|", re.M)
+_LINE_PREFIX = re.compile(r"^\s*\d+\|", re.MULTILINE)
 
 
 def strip_line_numbers(content: str) -> str:

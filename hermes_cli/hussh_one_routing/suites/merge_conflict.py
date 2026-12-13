@@ -124,7 +124,7 @@ def extract_cases(
     the model, and was very nearly reported as the model being slow.
     """
     source = Path(path)
-    lines = source.read_text(encoding="utf-8", errors="replace").splitlines(
+    lines = source.read_text(encoding="utf-8-sig", errors="replace").splitlines(
         keepends=True
     )
     cases: list[MergeCase] = []

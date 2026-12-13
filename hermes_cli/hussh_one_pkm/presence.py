@@ -154,7 +154,7 @@ def _epoch_seconds(value: Any) -> Optional[int]:
     if not text:
         return None
     try:
-        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(text)
         seconds = int(parsed.timestamp())
     except (ValueError, OverflowError, OSError):
         return None
@@ -267,7 +267,7 @@ def scheduled_summary(*, home: Any = None, jobs_path: Any = None) -> list[dict[s
     path = Path(jobs_path) if jobs_path else _hermes_home(home) / "cron" / "jobs.json"
     if not path.exists():
         return []
-    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload = json.loads(path.read_text(encoding="utf-8-sig"))
     records = payload.get("jobs") if isinstance(payload, dict) else payload
     if isinstance(records, dict):
         # An id-keyed map is a hand edit or an external tool; the store itself
@@ -535,7 +535,7 @@ def current_model() -> str:
         from hermes_cli.config import load_config_readonly
 
         return current_model_from_config(load_config_readonly())
-    except Exception:  # noqa: BLE001 - an unreadable config must not block a heartbeat
+    except Exception:
         logger.debug("current model unavailable", exc_info=True)
         return ""
 
@@ -546,7 +546,7 @@ def agent_version() -> str:
         from hermes_cli import __version__
 
         return str(__version__ or "").strip()
-    except Exception:  # noqa: BLE001 - a missing version must not block a heartbeat
+    except Exception:
         return ""
 
 

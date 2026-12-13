@@ -325,7 +325,7 @@ def test_the_broken_fixture_really_is_broken(tmp_path: Path):
 
     entry = Q.QUESTS_BY_ID["error_recovery"]
     entry.materialise(tmp_path)
-    proc = subprocess.run(["sh", "./run.sh"], cwd=tmp_path,
+    proc = subprocess.run(["sh", "./run.sh"], check=False, cwd=tmp_path,
                           capture_output=True, text=True)
     assert proc.returncode != 0
 
@@ -586,7 +586,20 @@ class TestAgentContainment:
     the shell or python the agent itself spawned.
     """
 
-    def test_agent_is_spawned_as_its_own_session_leader(self, monkeypatch):
+    @pytest.fixture(autouse=True)
+    def isolate_group_supervisor(self, monkeypatch):
+        # PIDs here are synthetic. Exercise the real spawn path without ever
+        # handing a fixture PID to the operating system or writing a ledger.
+        from hermes_cli import process_identity
+
+        monkeypatch.setattr(process_identity, "own_process_groups", lambda groups: None)
+        monkeypatch.setattr(process_identity, "register_child", lambda pid, purpose: True)
+        released = []
+        monkeypatch.setattr(process_identity, "release_process_group_once_empty",
+                            lambda pid, *, proc: released.append(pid))
+        return released
+
+    def test_agent_is_spawned_as_its_own_session_leader(self, monkeypatch, isolate_group_supervisor):
         import hermes_cli.hussh_one_routing.quest as Q
 
         seen = {}
@@ -604,7 +617,7 @@ class TestAgentContainment:
 
         monkeypatch.setattr(Q.subprocess, "Popen", _popen)
         monkeypatch.setattr(Q, "_install_agent_reaper", lambda: None)
-        rc, out, err, timed_out = Q._run_agent(
+        rc, out, _err, timed_out = Q._run_agent(
             ["x"], cwd=".", env={}, timeout=5,
         )
         assert seen.get("start_new_session") is True, (
@@ -612,6 +625,7 @@ class TestAgentContainment:
             "cannot be group-killed independently"
         )
         assert (rc, out, timed_out) == (0, "out", False)
+        assert isolate_group_supervisor == [4242]
 
     def test_timeout_kills_the_whole_group_not_just_the_child(self, monkeypatch):
         import hermes_cli.hussh_one_routing.quest as Q
@@ -638,7 +652,7 @@ class TestAgentContainment:
         monkeypatch.setattr(Q, "_install_agent_reaper", lambda: None)
         monkeypatch.setattr(Q, "_kill_agent_group", lambda pid: killed.append(pid))
 
-        rc, out, err, timed_out = Q._run_agent(["x"], cwd=".", env={}, timeout=1)
+        _rc, out, _err, timed_out = Q._run_agent(["x"], cwd=".", env={}, timeout=1)
         assert timed_out is True
         assert 5150 in killed, "the process GROUP must be killed on timeout"
         assert out == "partial", "partial output must survive the timeout"

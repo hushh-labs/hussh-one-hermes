@@ -41,7 +41,7 @@ ROOT_WORKSPACE_LOCK_PATHS = (
 
 def _read_json(path: Path) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"cannot read JSON: {exc}") from exc
     if not isinstance(value, dict):
@@ -51,7 +51,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 def _read_toml(path: Path) -> dict[str, Any]:
     try:
-        value = tomllib.loads(path.read_text(encoding="utf-8"))
+        value = tomllib.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
         raise ValueError(f"cannot read TOML: {exc}") from exc
     if not isinstance(value, dict):
@@ -112,21 +112,21 @@ def validate_metadata(root: Path, attribution: dict[str, Any]) -> list[str]:
         errors.append(f"{ATTRIBUTION_PATH}: distribution SPDX expression must be {SPDX_EXPRESSION!r}")
 
     license_path = root / "LICENSE"
-    if not license_path.is_file() or not license_path.read_text(encoding="utf-8").startswith("                                 Apache License\n"):
+    if not license_path.is_file() or not license_path.read_text(encoding="utf-8-sig").startswith("                                 Apache License\n"):
         errors.append("LICENSE: must contain the Apache License 2.0 text")
 
     upstream_mit = root / "LICENSES/UPSTREAM-MIT.txt"
     upstream_mit_required = ("MIT License", "Copyright (c) 2025 Nous Research", "Permission is hereby granted")
-    if not upstream_mit.is_file() or not _contains_all(upstream_mit.read_text(encoding="utf-8"), upstream_mit_required):
+    if not upstream_mit.is_file() or not _contains_all(upstream_mit.read_text(encoding="utf-8-sig"), upstream_mit_required):
         errors.append("LICENSES/UPSTREAM-MIT.txt: missing or does not preserve the Nous Research MIT grant")
 
     notice = root / "NOTICE"
     notice_required = ("Hussh One Hermes", "Copyright 2026 Hushh Labs", "Nous Research", "MIT")
-    if not notice.is_file() or not _contains_all(notice.read_text(encoding="utf-8"), notice_required):
+    if not notice.is_file() or not _contains_all(notice.read_text(encoding="utf-8-sig"), notice_required):
         errors.append("NOTICE: missing Hussh One, Hushh Labs, or upstream MIT attribution")
 
     notices = root / "THIRD_PARTY_NOTICES.md"
-    if not notices.is_file() or "nested terms override" not in notices.read_text(encoding="utf-8"):
+    if not notices.is_file() or "nested terms override" not in notices.read_text(encoding="utf-8-sig"):
         errors.append("THIRD_PARTY_NOTICES.md: missing nested-license attribution index")
 
     try:
@@ -239,7 +239,7 @@ def validate_changed_source_headers(
         if status != "A" or classification != "Apache-2.0":
             continue
         try:
-            opening = (root / path).read_text(encoding="utf-8")[:1024]
+            opening = (root / path).read_text(encoding="utf-8-sig")[:1024]
         except OSError as exc:
             errors.append(f"{path}: cannot read added source file: {exc}")
             continue

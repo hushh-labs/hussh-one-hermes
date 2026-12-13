@@ -27,7 +27,7 @@ def _run_native_script(script: str) -> str:
             input=script,
             capture_output=True,
             check=False,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             timeout=120,
         )
     except subprocess.TimeoutExpired as exc:

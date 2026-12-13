@@ -133,7 +133,7 @@ def test_detached_restart_all_never_runs_the_host_gateway_in_the_caller(monkeypa
     monkeypatch.setattr(gw, "get_python_path", lambda: sys.executable)
     monkeypatch.setattr(gw, "run_gateway", lambda **k: pytest.fail("the caller became the host gateway"))
     launched = []
-    monkeypatch.setattr(gw.subprocess, "Popen", lambda cmd, **k: launched.append(cmd) or SimpleNamespace())
+    monkeypatch.setattr(gw.subprocess, "Popen", lambda cmd, **k: launched.append(cmd) or SimpleNamespace(pid=12345))
 
     gw._cmd_restart(SimpleNamespace(system=False, all=True, force=False, detach=True))
 

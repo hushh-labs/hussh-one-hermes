@@ -89,8 +89,8 @@ def active_cron_job_ids(path: Optional[Path] = None) -> set:
     """
     target = Path(path) if path is not None else cron_jobs_path()
     try:
-        payload = json.loads(target.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
+        payload = json.loads(target.read_text(encoding="utf-8-sig"))
+    except Exception:
         return set()
     active = set()
     for job in payload.get("jobs") or []:
@@ -124,10 +124,10 @@ def active_jobs_for(root: Optional[Path]) -> set:
         manifest = Path(root) / "manifest.json"
         if manifest.exists():
             try:
-                payload = json.loads(manifest.read_text(encoding="utf-8"))
+                payload = json.loads(manifest.read_text(encoding="utf-8-sig"))
                 if isinstance(payload.get("active_cron_jobs"), list):
                     return {str(j) for j in payload["active_cron_jobs"]}
-            except Exception:  # noqa: BLE001
+            except Exception:
                 logger.warning("unreadable corpus manifest at %s", manifest)
     return active_cron_job_ids()
 
@@ -137,8 +137,8 @@ def iter_dumps(root: Optional[Path] = None) -> Iterator[dict]:
     base = Path(root) if root is not None else sessions_dir()
     for path in sorted(base.glob(DUMP_GLOB)):
         try:
-            yield json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        except Exception:  # noqa: BLE001
+            yield json.loads(path.read_text(encoding="utf-8-sig", errors="replace"))
+        except Exception:
             logger.warning("unparseable session dump: %s", path.name)
 
 
@@ -148,7 +148,7 @@ def request_body(dump: dict) -> Optional[dict]:
     if isinstance(body, str):
         try:
             body = json.loads(body)
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
     return body if isinstance(body, dict) else None
 
@@ -220,7 +220,7 @@ def iter_tool_calls(message: dict) -> Iterator[tuple[str, dict, str]]:
         if isinstance(raw, str):
             try:
                 raw = json.loads(raw)
-            except Exception:  # noqa: BLE001
+            except Exception:
                 raw = {"__unparseable__": raw}
         yield name, (raw if isinstance(raw, dict) else {}), call.get("id", "")
 

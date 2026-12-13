@@ -251,7 +251,7 @@ def sync_lmstudio_provider(
         model for model in models
         if _model_is_local(model, provider_base)
     ]
-    existing_by_id = {
+    {
         str(model.get("id")): model
         for model in local_models
         if str(model.get("id") or "").strip()
@@ -319,7 +319,7 @@ def sync_lmstudio_file(
     """Synchronize every configured LM Studio provider in one VS Code file."""
 
     try:
-        existing = json.loads(target.read_text(encoding="utf-8")) if target.exists() else []
+        existing = json.loads(target.read_text(encoding="utf-8-sig")) if target.exists() else []
     except (OSError, json.JSONDecodeError):
         return False, 0
     if not isinstance(existing, list):
@@ -467,7 +467,7 @@ def _vertex_block(shim_port: str, master_key: str) -> dict[str, Any]:
 def update_file(target: Path, *, shim_port: str, master_key: str) -> None:
     try:
         existing = (
-            json.loads(target.read_text(encoding="utf-8")) if target.exists() else []
+            json.loads(target.read_text(encoding="utf-8-sig")) if target.exists() else []
         )
     except (OSError, json.JSONDecodeError):
         existing = []

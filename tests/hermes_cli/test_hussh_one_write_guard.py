@@ -138,7 +138,7 @@ class TestItNeverBlocksOnItsOwnFailure:
         assert target.exists()
 
     def test_a_missing_binary_is_reported_as_unchecked(self, monkeypatch):
-        monkeypatch.setattr(guard.shutil, "which", lambda _b: None)
+        monkeypatch.setattr("hermes_platform.resolver.core.shutil.which", lambda _b: None)
         verdict = guard.validate("a.js", "const x = ;")
         assert verdict.checked is False
         assert "not installed" in verdict.error

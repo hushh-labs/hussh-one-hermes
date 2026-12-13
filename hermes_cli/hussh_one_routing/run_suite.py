@@ -140,7 +140,7 @@ def run(
                 ),
                 encoding="utf-8",
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             # A failed checkpoint must never take down the run it exists to
             # protect.
             logger.debug("checkpoint write failed", exc_info=True)
@@ -358,7 +358,7 @@ def _append_to_ledger(
                     host={"comparability": report.get("comparability")},
                 )
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             # A ledger failure must not discard a run that already cost hours.
             logger.warning("could not append %s to the ledger", model, exc_info=True)
     return rows

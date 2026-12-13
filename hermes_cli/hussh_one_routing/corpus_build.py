@@ -96,7 +96,7 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
-        text=True,
+        text=True, encoding="utf-8", errors="replace",
         check=False,
     )
 
@@ -187,7 +187,7 @@ def rebuild_conflict(repo: Path, merge_sha: str, path: str) -> Optional[str]:
                 paths["theirs"],
             ],
             capture_output=True,
-            text=True,
+            text=True, encoding="utf-8", errors="replace",
             check=False,
         )
     # Return code is the conflict count; negative means git failed outright.
@@ -364,6 +364,6 @@ def freeze(report: BuildReport, destination: Path | str) -> dict[str, Any]:
 
 def load(source: Path | str) -> tuple[list, dict[str, Any]]:
     """Read a frozen corpus back."""
-    payload = json.loads(Path(source).read_text(encoding="utf-8"))
+    payload = json.loads(Path(source).read_text(encoding="utf-8-sig"))
     entries = [CorpusEntry(**row) for row in payload["entries"]]
     return entries, payload["manifest"]

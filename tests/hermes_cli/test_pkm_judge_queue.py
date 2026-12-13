@@ -159,7 +159,7 @@ class TestPartialGradingIsNotAPass:
         assert "were not graded" in report.void_reason
 
     def test_no_verdicts_at_all_voids_rather_than_scoring_zero(self, tmp_path):
-        queued = _write(tmp_path)
+        _write(tmp_path)
         report = Q.ingest(out_dir=tmp_path)
         assert report.void is True
         assert report.scoreboard()["accuracy"] is None

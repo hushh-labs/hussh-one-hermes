@@ -374,10 +374,10 @@ class AdmissionLease:
             self._pool.active = max(0, self._pool.active - 1)
             self._pool.condition.notify_all()
 
-    def __enter__(self) -> "AdmissionLease":
+    def __enter__(self) -> AdmissionLease:
         return self
 
-    def __exit__(self, *_args: Any) -> None:
+    def __exit__(self, *_args: object) -> None:
         self.release()
 
 
@@ -542,7 +542,7 @@ class LocalInferenceCircuit:
             self._states.pop(key, None)
 
 
-_RUNTIMES: dict[tuple[str, str], "LocalRuntime"] = {}
+_RUNTIMES: dict[tuple[str, str], LocalRuntime] = {}
 _RUNTIMES_LOCK = threading.RLock()
 
 

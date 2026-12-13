@@ -29,7 +29,7 @@ import argparse
 import json
 import os
 import re
-import shutil
+from hermes_platform.resolver import locate_command
 import subprocess
 import sys
 from pathlib import Path
@@ -89,8 +89,8 @@ def from_codex() -> dict[str, dict]:
     if not path.exists() or tomllib is None:
         return {}
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001
+        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
         print(f"  ! could not parse {path}: {exc}", file=sys.stderr)
         return {}
     return {name: cfg for name, cfg in (data.get("mcp_servers") or {}).items()}
@@ -100,8 +100,8 @@ def _from_json_mcp(path: Path, key: str) -> dict[str, dict]:
     if not path.exists():
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except Exception as exc:  # noqa: BLE001
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
         print(f"  ! could not parse {path}: {exc}", file=sys.stderr)
         return {}
     return dict(data.get(key) or {})
@@ -132,8 +132,8 @@ def from_vscode() -> dict[str, dict]:
         if not path.exists():
             continue
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:  # noqa: BLE001
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+        except Exception:
             continue
         block = data.get("mcp") or {}
         servers.update(block.get("servers") or {})
@@ -163,7 +163,7 @@ def hermes_existing_servers() -> dict[str, dict]:
         from hermes_cli.config import load_config_readonly
         data = load_config_readonly() or {}
         return dict(data.get("mcp_servers") or {})
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         print(f"  ! could not read Hermes config: {exc}", file=sys.stderr)
         return {}
 
@@ -173,7 +173,11 @@ def runnable(cfg: dict) -> bool:
     cmd = cfg.get("command")
     if not cmd:
         return True  # URL-based (HTTP) server, nothing to check locally
-    return shutil.which(cmd) is not None
+    if cmd in {"node", "npm", "npx"}:
+        from hermes_constants import find_node_executable
+
+        return find_node_executable(cmd) is not None
+    return locate_command(cmd).found
 
 
 def install_server(name: str, cfg: dict) -> bool:
@@ -188,11 +192,14 @@ def install_server(name: str, cfg: dict) -> bool:
     for k, v in (cfg.get("env") or {}).items():
         args += ["--env", f"{k}={v}"]
     try:
-        proc = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        proc = subprocess.run(args, timeout=60, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if proc.returncode != 0:
             print(f"    ✗ install failed for {name}: {proc.stderr.strip()}")
             return False
         return True
+    except subprocess.TimeoutExpired:
+        print(f"    ✗ install timed out for {name}")
+        return False
     except FileNotFoundError:
         print("    ✗ `hermes` CLI not found on PATH")
         return False
@@ -201,13 +208,13 @@ def install_server(name: str, cfg: dict) -> bool:
 def verify_server(name: str) -> str:
     try:
         proc = subprocess.run(["hermes", "mcp", "test", name],
-                              capture_output=True, text=True)
+                              check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
         out = proc.stdout
         if "✓ Connected" in out:
             tools = re.search(r"Tools discovered:\s*(\d+)", out)
             return f"✓ healthy ({tools.group(1) if tools else '?'} tools)"
         return "⚠ could not confirm health"
-    except Exception:  # noqa: BLE001
+    except Exception:
         return "⚠ verify skipped"
 
 

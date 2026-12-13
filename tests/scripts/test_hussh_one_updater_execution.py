@@ -82,7 +82,7 @@ def advance(seed, root, remote, text):
 
 
 def run(live, env, *args):
-    return subprocess.run(['bash', 'scripts/hussh-one-upstream-update.sh', *args], cwd=live, env=env,
+    return subprocess.run(['bash', 'scripts/hussh-one-upstream-update.sh', *args], check=False, cwd=live, env=env,
                           text=True, capture_output=True, timeout=30)
 
 

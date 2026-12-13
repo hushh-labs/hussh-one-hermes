@@ -254,7 +254,7 @@ class TestSizeEstimate:
         # Only reached when the catalog does not know the model -- a fallback,
         # not the primary source.
         monkeypatch.setattr(
-            "hermes_cli.hussh_one_lmstudio.catalog_sizes", lambda: {}
+            "hermes_cli.hussh_one_lmstudio.catalog_sizes", dict
         )
         assert bench._estimated_size_gb(model) == expected
 
@@ -262,7 +262,7 @@ class TestSizeEstimate:
         self, monkeypatch
     ):
         monkeypatch.setattr(
-            "hermes_cli.hussh_one_lmstudio.catalog_sizes", lambda: {}
+            "hermes_cli.hussh_one_lmstudio.catalog_sizes", dict
         )
         assert bench._estimated_size_gb("some/custom-model") == 8.0
 
