@@ -82,7 +82,10 @@ async def run_profile_direct_relay(
             ),
         )
         await PuppyDirectPodRelay(
-            identity, wait_for_activation=wait_for_activation, presence=presence, **options,
+            identity, wait_for_activation=wait_for_activation, presence=presence,
+            keep_model_loaded=(state.environment in {"dev", "development"}
+                               and (not isinstance(puppy, dict) or puppy.get("keep_model_loaded", True) is True)),
+            **options,
         ).serve()
     except (DirectPodRefused, HusshIdentityError, ValueError):
         if not supervised:

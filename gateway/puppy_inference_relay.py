@@ -139,6 +139,50 @@ def profile_model_options(config: dict[str, Any]) -> dict[str, str]:
     return {"model": model, "model_url": url}
 
 
+async def ensure_local_model_loaded(
+    *, model: str | None, model_url: str | None, model_api_key: str | None,
+) -> None:
+    """Keep the profile default resident on an awake Mac without generating a turn."""
+    if not model_url or not model_url.endswith("/v1") or not model or model == "local":
+        return
+    try:
+        endpoint = urlparse(model_url)
+        if (endpoint.hostname not in {"127.0.0.1", "localhost", "::1"}
+                or endpoint.scheme not in {"http", "https"} or endpoint.username or endpoint.password
+                or endpoint.query or endpoint.fragment or _reportable_model(model) != model):
+            return
+        url = model_url.removesuffix("/v1") + "/api/v1/models"
+        headers = {"Authorization": f"Bearer {model_api_key}"} if model_api_key else {}
+        async with httpx.AsyncClient(timeout=4, trust_env=False) as client:
+            async with client.stream("GET", url, headers=headers) as response:
+                if response.status_code != 200:
+                    return
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    data.extend(chunk)
+                    if len(data) > _MAX_CATALOG_BYTES:
+                        return
+            inventory = json.loads(data)
+            entries = inventory.get("models") if isinstance(inventory, dict) else None
+            if not isinstance(entries, list):
+                return
+            eligible = False
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get("type") not in {"llm", "vlm"}:
+                    continue
+                # Never duplicate an instance, evict someone else's weights or
+                # compete with an explicitly selected model on the same server.
+                if entry.get("loaded_instances") != []:
+                    return
+                if entry.get("key") == model:
+                    eligible = True
+            if eligible:
+                loaded = await client.post(url + "/load", json={"model": model}, headers=headers, timeout=120)
+                loaded.raise_for_status()
+    except (httpx.HTTPError, ValueError) as exc:
+        logging.getLogger(__name__).info("puppy.local_load_unavailable reason=%s", type(exc).__name__)
+
+
 def _response_format(value: Any) -> dict[str, Any] | None:
     """Neutral ``responseFormat`` -> OpenAI ``response_format``."""
     if not isinstance(value, dict):

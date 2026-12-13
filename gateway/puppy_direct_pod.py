@@ -527,6 +527,7 @@ class PuppyDirectPodRelay:
         model_api_key: str | None = None,
         wait_for_activation: bool = False,
         presence: PresencePublisher | None = None,
+        keep_model_loaded: bool = False,
     ) -> None:
         self.identity = identity
         self.model_options = {
@@ -542,6 +543,7 @@ class PuppyDirectPodRelay:
         self._idle_grace: int | None = None
         self._last_work = time.monotonic()
         self._presence = presence
+        self._keep_model_loaded = keep_model_loaded
         self._model_ack: dict[str, Any] | None = None
         self._stopping = threading.Event()
 
@@ -733,6 +735,10 @@ class PuppyDirectPodRelay:
                 reported = await self._blocking(
                     self._presence.on_event, "relay_running", force=True
                 )
+            if self._keep_model_loaded:
+                from gateway.puppy_inference_relay import ensure_local_model_loaded
+
+                await ensure_local_model_loaded(**self.model_options)
             await asyncio.sleep(60)
 
     async def _session(self) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -929,7 +935,10 @@ class PuppyDirectPodRelay:
             state = self.identity.read_state()
             if state is None:
                 raise DirectPodRefused("Connect this trusted device first")
-            status = await self._blocking(self.identity.device_control_status)
+            started = time.monotonic()
+            status = await self._blocking(
+                self.identity.device_control_status, after_activation=self._activation_id or "",
+            )
             if status.get("status") in {"revoked", "unknown_device"}:
                 raise DirectPodRefused("Trusted device is no longer active")
             if self._admitted is not None and status.get("puppyModelSelection"):
@@ -950,7 +959,11 @@ class PuppyDirectPodRelay:
                     and type(hint.get("expiresAt")) is int
                     and time.time() * 1000 < hint["expiresAt"] <= time.time() * 1000 + 120_000):
                 return hint
-            await asyncio.sleep(15)
+            # Older hubs ignore the query. Count the long poll itself toward
+            # the fallback period so missed notifications add no second wait.
+            remaining = 15 - (time.monotonic() - started)
+            if remaining > 0:
+                await asyncio.sleep(remaining)
 
     async def serve(self) -> None:
         delay = 2.0

@@ -763,7 +763,7 @@ class HusshIdentityClient:
         """Compatibility status view; an unavailable control plane never implies revocation."""
         return str(self.device_control_status(non_interactive=non_interactive)["status"])
 
-    def device_control_status(self, *, non_interactive: bool = True) -> dict[str, Any]:
+    def device_control_status(self, *, non_interactive: bool = True, after_activation: str | None = None) -> dict[str, Any]:
         """Read this device's own trust status from Hussh One.
 
         Returns a status of ``active`` | ``revoked`` | ``unknown_device`` |
@@ -794,6 +794,7 @@ class HusshIdentityClient:
             response = self.http.get(
                 f"{state.api_base}/api/account/trusted-devices/{state.device_id}/status",
                 headers=headers,
+                **({"params": {"afterActivationId": after_activation}} if after_activation is not None else {}),
             )
         except Exception:
             return {"status": "indeterminate"}

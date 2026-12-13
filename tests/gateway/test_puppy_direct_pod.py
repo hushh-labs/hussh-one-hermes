@@ -512,7 +512,7 @@ async def test_idle_device_waits_for_active_owner_bound_hint(monkeypatch):
         {"status": "active", "puppyActivation": hint},
     ])
     identity = SimpleNamespace(read_state=lambda: SimpleNamespace(user_id="user-1", device_id="device-1"),
-                               device_control_status=lambda: next(states))
+                               device_control_status=lambda **kwargs: next(states))
     sleep = AsyncMock()
     monkeypatch.setattr("gateway.puppy_direct_pod.asyncio.sleep", sleep)
     relay = PuppyDirectPodRelay(identity)
@@ -549,7 +549,7 @@ async def test_direct_relay_releases_idle_pod_but_preserves_active_inference():
 async def test_idle_device_refuses_revocation_without_contacting_pod():
     from gateway.puppy_direct_pod import PuppyDirectPodRelay
     identity = SimpleNamespace(read_state=lambda: SimpleNamespace(user_id="user-1", device_id="device-1"),
-                               device_control_status=lambda: {"status": "revoked"})
+                               device_control_status=lambda **kwargs: {"status": "revoked"})
     with pytest.raises(DirectPodRefused, match="no longer active"):
         await PuppyDirectPodRelay(identity)._wait_for_activation()
 

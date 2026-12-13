@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import threading
 import ssl
 
@@ -740,3 +741,28 @@ async def test_tool_call_without_text_is_a_valid_completion(monkeypatch):
     assert result["type"] == "inference.result"
     assert result["functionCalls"] == [{"id": "call-7", "name": "lookup", "args": {}}]
     assert done["type"] == "inference.done"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resident", [None, "qwen", "another"])
+async def test_dev_residency_only_loads_absent_default(monkeypatch, resident):
+    import httpx
+    from gateway.puppy_inference_relay import ensure_local_model_loaded
+
+    requests = []
+    def serve(request):
+        requests.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [
+                {"key": name, "type": "llm", "loaded_instances": [{"id": name}] if name == resident else []}
+                for name in ("qwen", "another")
+            ]})
+        assert json.loads(request.content) == {"model": "qwen"}
+        return httpx.Response(200, json={"instance_id": "qwen"})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(serve), **kw))
+    await ensure_local_model_loaded(model="qwen", model_url="https://external.invalid/v1", model_api_key=None)
+    assert not requests
+    await ensure_local_model_loaded(model="qwen", model_url="http://127.0.0.1:1234/v1", model_api_key=None)
+    assert requests == [("GET", "/api/v1/models")] + ([] if resident else [("POST", "/api/v1/models/load")])
