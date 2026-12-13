@@ -268,11 +268,9 @@ retire_legacy_dashboard_service() {
   case "$selected" in
     launchd)
       local plist="$HOME/Library/LaunchAgents/${DASHBOARD_LABEL}.plist"
-      if command -v launchctl >/dev/null 2>&1; then
-        if [[ "$DRY_RUN" == "1" ]] || launchd_job_active; then
-          log "Retiring legacy launchd dashboard service ($DASHBOARD_LABEL); gateway hosts the Webapp."
-          run_cmd launchctl bootout "$(launchd_target)" >/dev/null 2>&1 || true
-        fi
+      if [[ "$DRY_RUN" == "1" ]] || { command -v launchctl >/dev/null 2>&1 && launchd_job_active; }; then
+        log "Retiring legacy launchd dashboard service ($DASHBOARD_LABEL); gateway hosts the Webapp."
+        run_cmd launchctl bootout "$(launchd_target)" >/dev/null 2>&1 || true
       fi
       if [[ -f "$plist" ]]; then
         if [[ "$DRY_RUN" == "1" ]]; then

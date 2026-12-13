@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Hushh Labs
 // SPDX-License-Identifier: Apache-2.0
+import type { ModelOptionProvider } from '@hermes/shared/gateway-events'
 import { describe, expect, it } from 'vitest'
 
 import { resolvePickerSelection } from '../components/modelPicker.js'
-import type { ModelOptionProvider } from '@hermes/shared/gateway-events'
 
 const prov = (over: Partial<ModelOptionProvider> & { name: string; slug: string }): ModelOptionProvider => ({
   models: [],
