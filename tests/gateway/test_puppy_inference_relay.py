@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import threading
 import ssl
 
@@ -572,7 +573,14 @@ async def test_remote_catalog_and_selected_turn_use_only_fresh_local_models(monk
             if method == "GET":
                 if url.endswith("/api/v1/models"):
                     return _Stream([json_module.dumps({"models": [
-                        {"key": item["id"], "type": "embedding" if item["id"].startswith("text-embedding") else "llm"}
+                        {
+                            "key": item["id"],
+                            "type": "embedding" if item["id"].startswith("text-embedding") else "llm",
+                            "max_context_length": 1048576,
+                            "loaded_instances": [] if item["id"].startswith("gemma") else [
+                                {"id": item["id"], "config": {"context_length": 128217}},
+                            ],
+                        }
                         for item in self.inventory
                     ]})])
                 return _Stream([json_module.dumps({"data": self.inventory})])
@@ -589,6 +597,7 @@ async def test_remote_catalog_and_selected_turn_use_only_fresh_local_models(monk
     assert [item["id"] for item in catalog["models"]] == [
         "gemma-3-27b-it", "qwen3-30b-a3b-mlx",
     ]
+    assert catalog["loadedContextTokens"] == {"qwen3-30b-a3b-mlx": 128217}
     assert len(catalog["catalogVersion"]) == 64
     assert _ENDPOINT not in json_module.dumps(catalog)
     socket = _Socket()
@@ -692,3 +701,68 @@ async def test_a_request_needing_nothing_the_profile_lacks_reaches_the_model_neg
         "inference.result",
         "inference.done",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [],
+        ['data: {"choices":[{"delta":{"role":"assistant"}}]}', "data: [DONE]"],
+        ['data: {"choices":[{"delta":{"reasoning":"thinking"}}]}', "data: [DONE]"],
+        [
+            'data: {"choices":[{"delta":{"content":"partial"}}]}',
+            'data: {"error":{"message":"private runtime detail"}}',
+        ],
+    ],
+)
+async def test_failed_local_stream_never_reports_completion(monkeypatch, lines):
+    _Client.lines = lines
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    socket = _Socket()
+    await _relay()._infer({"requestId": "failed-stream"}, socket)
+    assert socket.frames[-1] == {
+        "type": "inference.error",
+        "requestId": "failed-stream",
+        "code": "LOCAL_MODEL_UNAVAILABLE",
+    }
+    assert not any(f["type"] in {"inference.result", "inference.done"} for f in socket.frames)
+
+
+@pytest.mark.asyncio
+async def test_tool_call_without_text_is_a_valid_completion(monkeypatch):
+    call = {"id": "call-7", "function": {"name": "lookup", "arguments": "{}"}}
+    chunk = {"choices": [{"delta": {"tool_calls": [call]}}]}
+    _Client.lines = ["data: " + json_module.dumps(chunk), "data: [DONE]"]
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    socket = _Socket()
+    await _relay()._infer({"requestId": "tool-only"}, socket)
+    result, done = socket.frames
+    assert result["type"] == "inference.result"
+    assert result["functionCalls"] == [{"id": "call-7", "name": "lookup", "args": {}}]
+    assert done["type"] == "inference.done"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("resident", [None, "qwen", "another"])
+async def test_dev_residency_only_loads_absent_default(monkeypatch, resident):
+    import httpx
+    from gateway.puppy_inference_relay import ensure_local_model_loaded
+
+    requests = []
+    def serve(request):
+        requests.append((request.method, request.url.path))
+        if request.method == "GET":
+            return httpx.Response(200, json={"models": [
+                {"key": name, "type": "llm", "loaded_instances": [{"id": name}] if name == resident else []}
+                for name in ("qwen", "another")
+            ]})
+        assert json.loads(request.content) == {"model": "qwen"}
+        return httpx.Response(200, json={"instance_id": "qwen"})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(serve), **kw))
+    await ensure_local_model_loaded(model="qwen", model_url="https://external.invalid/v1", model_api_key=None)
+    assert not requests
+    await ensure_local_model_loaded(model="qwen", model_url="http://127.0.0.1:1234/v1", model_api_key=None)
+    assert requests == [("GET", "/api/v1/models")] + ([] if resident else [("POST", "/api/v1/models/load")])

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Hushh Labs
 # SPDX-License-Identifier: Apache-2.0
-"""Owner-bound Puppy connection to a BYOC pod.
+"""Owner-bound Puppy connection to a private pod.
 
 The hub issues a signed binding and publishes the endpoint. Inference frames
 travel only on the device-to-pod socket and are sealed for that pod incarnation.
@@ -38,6 +38,7 @@ from websockets.exceptions import ConnectionClosed
 
 from gateway.puppy_inference_relay import PuppyInferenceRelay, _MAX_FRAME_BYTES, _relay_tls, _reportable_model, profile_model_options
 from hermes_cli.hussh_one_pkm.client import HusshIdentityClient, HusshIdentityError
+from hermes_cli.hussh_one_pkm.keychain import KeychainInteractionRequiredError
 
 if TYPE_CHECKING:
     from hermes_cli.hussh_one_pkm.presence import PresencePublisher
@@ -211,6 +212,15 @@ def _verify_hub_signature(payload: dict[str, Any], signature: str, keys: dict[st
         raise DirectPodRefused("Hub signature did not authenticate") from exc
 
 
+def _sandbox_endpoint(url: str, owner: str, environment: str) -> bool:
+    # The signed hub endpoint pins the origin. Require the exact, unescaped owner path.
+    return bool(
+        environment == "dev"
+        and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", owner)
+        and re.fullmatch(r"https://[A-Za-z0-9.-]+/u/" + re.escape(owner), url)
+    )
+
+
 def _pin_endpoint(
     profile_home: Path,
     record: dict[str, Any],
@@ -222,9 +232,11 @@ def _pin_endpoint(
     if (
         record.get("kind") != "pod_endpoint_v1"
         or urlsplit(url).scheme != "https"
-        or urlsplit(url).username
-        or urlsplit(url).password
-        or urlsplit(url).path not in {"", "/"}
+        or urlsplit(url).username is not None
+        or urlsplit(url).password is not None
+        or (urlsplit(url).path and not _sandbox_endpoint(
+            str(record["url"]), str(record.get("hushhId") or ""), environment
+        ))
         or urlsplit(url).query
         or urlsplit(url).fragment
         or not urlsplit(url).hostname
@@ -244,6 +256,7 @@ def _pin_endpoint(
         if (
             type(prior_version) is not int
             or version < prior_version
+            or previous.get("environment") != environment
             or previous.get("hushhId") != record["hushhId"]
             or (
                 version == prior_version
@@ -270,8 +283,6 @@ def _pin_endpoint(
     temporary.replace(path)
 
 
-#: Agents that run in the owner's own cloud account. Direct Puppy admission is an
-#: owner-cloud affordance on every provider; a hosted agent is never dialled directly.
 _OWNER_CLOUD_TARGETS = frozenset({"user_gcp", "user_azure"})
 
 
@@ -297,7 +308,15 @@ def _validate_binding(
     }
     if any(binding.get(key) != value for key, value in expected.items()):
         raise DirectPodRefused("Puppy binding names another owner or pod")
-    if binding.get("deployment_target") not in _OWNER_CLOUD_TARGETS:
+    target = binding.get("deployment_target")
+    if target == "ace":
+        if (
+            not _sandbox_endpoint(binding["url"], binding["hushh_id"], environment)
+            or binding.get("platform") != "macos"
+            or binding.get("hosting_mode") is not None
+        ):
+            raise DirectPodRefused("Puppy binding names another owner or pod")
+    elif target not in _OWNER_CLOUD_TARGETS or urlsplit(binding["url"]).path:
         raise DirectPodRefused("Puppy binding names another owner or pod")
     if (
         binding.get("scopes") != ["puppy.inference"]
@@ -346,6 +365,7 @@ def _json_response(response: Any) -> dict[str, Any]:
             }
             or response.status_code in {401, 403} and code in {
                 "expired", "revoked", "stale_version", "foreign_incarnation", "foreign_deployment",
+                "foreign_hosting", "non_byoc_puppy",
             }
         ):
             raise DirectPodUnavailable("Waiting for fresh owner-authorized Puppy activation")
@@ -397,7 +417,11 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
     state = identity.read_state()
     if state is None:
         raise DirectPodRefused("Connect this trusted device first")
-    headers = identity.auth_headers()
+    # A background activation must never open Keychain, create a new identity
+    # or wake the pod when the existing signing key is unavailable.
+    headers = identity.auth_headers(non_interactive=True)
+    device_public_key = identity.public_key_b64(non_interactive=True)
+    check_running()
     endpoint = admission_response(
         "endpoint", lambda: identity.http.get(
             f"{state.api_base}/api/one/personal-agent/endpoint", headers=headers
@@ -429,7 +453,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
         device_id=state.device_id,
         environment=state.environment,
     )
-    if binding.get("subject_public_key") != identity.public_key_b64():
+    if binding.get("subject_public_key") != device_public_key:
         raise DirectPodRefused("Puppy binding names another device key")
     signature = str(issued.get("signature") or "")
     _verify_hub_signature(binding, signature, keys)
@@ -476,7 +500,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
                 "signature": signature,
                 "challengeId": challenge["challengeId"],
                 "nonce": challenge["nonce"],
-                "proof": identity.sign(expected_payload),
+                "proof": identity.sign(expected_payload, non_interactive=True),
                 "epoch": challenge["epoch"],
             },
         )
@@ -508,6 +532,7 @@ class PuppyDirectPodRelay:
         model_api_key: str | None = None,
         wait_for_activation: bool = False,
         presence: PresencePublisher | None = None,
+        keep_model_loaded: bool = False,
     ) -> None:
         self.identity = identity
         self.model_options = {
@@ -523,6 +548,7 @@ class PuppyDirectPodRelay:
         self._idle_grace: int | None = None
         self._last_work = time.monotonic()
         self._presence = presence
+        self._keep_model_loaded = keep_model_loaded
         self._model_ack: dict[str, Any] | None = None
         self._stopping = threading.Event()
 
@@ -714,6 +740,10 @@ class PuppyDirectPodRelay:
                 reported = await self._blocking(
                     self._presence.on_event, "relay_running", force=True
                 )
+            if self._keep_model_loaded:
+                from gateway.puppy_inference_relay import ensure_local_model_loaded
+
+                await ensure_local_model_loaded(**self.model_options)
             await asyncio.sleep(60)
 
     async def _session(self) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -910,7 +940,10 @@ class PuppyDirectPodRelay:
             state = self.identity.read_state()
             if state is None:
                 raise DirectPodRefused("Connect this trusted device first")
-            status = await self._blocking(self.identity.device_control_status)
+            started = time.monotonic()
+            status = await self._blocking(
+                self.identity.device_control_status, after_activation=self._activation_id or "",
+            )
             if status.get("status") in {"revoked", "unknown_device"}:
                 raise DirectPodRefused("Trusted device is no longer active")
             if self._admitted is not None and status.get("puppyModelSelection"):
@@ -931,7 +964,11 @@ class PuppyDirectPodRelay:
                     and type(hint.get("expiresAt")) is int
                     and time.time() * 1000 < hint["expiresAt"] <= time.time() * 1000 + 120_000):
                 return hint
-            await asyncio.sleep(15)
+            # Older hubs ignore the query. Count the long poll itself toward
+            # the fallback period so missed notifications add no second wait.
+            remaining = 15 - (time.monotonic() - started)
+            if remaining > 0:
+                await asyncio.sleep(remaining)
 
     async def serve(self) -> None:
         delay = 2.0
@@ -982,7 +1019,8 @@ class PuppyDirectPodRelay:
                     # Error messages and request objects can contain tokens or
                     # private endpoints. Emit only bounded transport categories.
                     reason = (
-                        "timeout" if isinstance(exc, (TimeoutError, TimeoutException))
+                        "keychain_approval_required" if isinstance(exc, KeychainInteractionRequiredError)
+                        else "timeout" if isinstance(exc, (TimeoutError, TimeoutException))
                         else "transport" if isinstance(exc, (TransportError, ConnectionClosed))
                         else "unexpected"
                     )

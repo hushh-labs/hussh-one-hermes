@@ -278,9 +278,19 @@ def test_remote_model_ack_signs_exact_owner_device_and_pod_statement(tmp_path: P
         client, "read_state",
         lambda: SimpleNamespace(api_base="https://hub.example", device_id="device-1"),
     )
-    monkeypatch.setattr(client, "auth_headers", lambda: {"Authorization": "Bearer memory-only"})
+    def auth_headers(*, non_interactive):
+        assert non_interactive is True
+        return {"Authorization": "Bearer memory-only"}
+
     signed = []
-    monkeypatch.setattr(client, "sign", lambda payload: signed.append(payload) or "device-proof")
+
+    def sign(payload, *, non_interactive):
+        assert non_interactive is True
+        signed.append(payload)
+        return "device-proof"
+
+    monkeypatch.setattr(client, "auth_headers", auth_headers)
+    monkeypatch.setattr(client, "sign", sign)
     statement = {
         "purpose": "puppy-model-selection-ack-v1", "id": "command-1", "version": 1,
         "ownerId": "user-1", "deviceId": "device-1", "hushhId": "owner-1",
@@ -305,11 +315,19 @@ def test_endpoint_pin_refuses_same_version_repoint(tmp_path: Path):
 
 
 @pytest.mark.parametrize("refusal", [None, "PUPPY_OWNER_APPROVAL_REQUIRED", "unknown", "hub_timeout", "pod_timeout"])
-def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, refusal, caplog):
+@pytest.mark.parametrize("sandbox", [False, True])
+def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, refusal, caplog, sandbox):
     import logging
 
     caplog.set_level(logging.INFO, logger="gateway.puppy_direct_pod")
     binding = _binding()
+    endpoint = _endpoint()
+    prefix = "/u/owner-1" if sandbox else ""
+    if sandbox:
+        endpoint.pop("signature")
+        endpoint["url"] += prefix
+        endpoint["signature"] = _signature(endpoint)
+        binding.update(deployment_target="ace", platform="macos", url=endpoint["url"])
     payload = json.dumps(
         {
             "challenge_id": "psc_challenge1",
@@ -340,7 +358,7 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
         if request.url.path.endswith("/verification-keys"):
             return httpx.Response(200, json={"kind": "pod_verification_keys_v1", "keys": {"key": PUBLIC}})
         if request.url.path.endswith("/endpoint"):
-            return httpx.Response(200, json=_endpoint())
+            return httpx.Response(200, json=endpoint)
         if request.url.path.endswith("/pod-binding"):
             if refusal in {"PUPPY_OWNER_APPROVAL_REQUIRED", "unknown"}:
                 return httpx.Response(403, json={"detail": {
@@ -392,13 +410,16 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
                 environment="dev",
             )
 
-        def auth_headers(self):
+        def auth_headers(self, *, non_interactive):
+            assert non_interactive is True
             return {"Authorization": "Bearer test-owner-token"}
 
-        def public_key_b64(self):
+        def public_key_b64(self, *, non_interactive):
+            assert non_interactive is True
             return "device-public-key"
 
-        def sign(self, message):
+        def sign(self, message, *, non_interactive):
+            assert non_interactive is True
             self.signed = message
             return "device-signature"
 
@@ -431,13 +452,13 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
         "/api/one/personal-agent/endpoint",
         "/api/one/personal-agent/verification-keys",
         "/api/account/trusted-devices/device-1/pod-binding",
-        "/api/one/pod/session/challenge",
-        "/api/one/pod/session/admit",
+        prefix + "/api/one/pod/session/challenge",
+        prefix + "/api/one/pod/session/admit",
     ]
-    pin = json.loads((tmp_path / "hussh-one/puppy-pod-pin.json").read_text())
+    pin = json.loads((tmp_path / "hussh-one/puppy-pod-pin.json").read_text(encoding="utf-8-sig"))
     assert pin["podKeyId"] == "pod-key-1"
     pin_path = tmp_path / "hussh-one/puppy-pod-pin.json"
-    pin_path.write_text(json.dumps({**pin, "url": "https://previous-pod.example"}))
+    pin_path.write_text("\ufeff" + json.dumps({**pin, "url": "https://previous-pod.example"}), encoding="utf-8")
     paths.clear()
     with pytest.raises(DirectPodRefused, match="endpoint changed"):
         _admit(identity)
@@ -504,7 +525,7 @@ async def test_idle_device_waits_for_active_owner_bound_hint(monkeypatch):
         {"status": "active", "puppyActivation": hint},
     ])
     identity = SimpleNamespace(read_state=lambda: SimpleNamespace(user_id="user-1", device_id="device-1"),
-                               device_control_status=lambda: next(states))
+                               device_control_status=lambda **kwargs: next(states))
     sleep = AsyncMock()
     monkeypatch.setattr("gateway.puppy_direct_pod.asyncio.sleep", sleep)
     relay = PuppyDirectPodRelay(identity)
@@ -541,7 +562,7 @@ async def test_direct_relay_releases_idle_pod_but_preserves_active_inference():
 async def test_idle_device_refuses_revocation_without_contacting_pod():
     from gateway.puppy_direct_pod import PuppyDirectPodRelay
     identity = SimpleNamespace(read_state=lambda: SimpleNamespace(user_id="user-1", device_id="device-1"),
-                               device_control_status=lambda: {"status": "revoked"})
+                               device_control_status=lambda **kwargs: {"status": "revoked"})
     with pytest.raises(DirectPodRefused, match="no longer active"):
         await PuppyDirectPodRelay(identity)._wait_for_activation()
 
@@ -719,7 +740,7 @@ def relay_service_profile(tmp_path, monkeypatch):
         "model": {"default": "local/fixture", "base_url": "http://127.0.0.1:1234/v1"},
         "hussh_one": {"puppy": {"auto_start": True}},
     }
-    (home / "config.yaml").write_text(yaml.safe_dump(config))
+    (home / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
     return home, config
 
 
@@ -737,7 +758,7 @@ async def test_profile_relay_does_not_open_identity_without_local_opt_in(
         config["hussh_one"]["puppy"]["auto_start"] = False
     else:
         config["model"]["base_url"] = "https://provider.example/v1"
-    (home / "config.yaml").write_text(yaml.safe_dump(config))
+    (home / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
 
     def unexpected_identity(*args, **kwargs):
         raise AssertionError("No identity or network client should be opened")
@@ -842,7 +863,8 @@ async def test_profile_stop_retains_lock_until_blocked_admission_settles(
     monkeypatch.setattr(HusshIdentityClient, "read_state", lambda self: SimpleNamespace(
         environment="dev", api_base="https://hub.example", user_id="fixture-owner", device_id="fixture-device",
     ))
-    monkeypatch.setattr(HusshIdentityClient, "auth_headers", lambda self: {})
+    monkeypatch.setattr(HusshIdentityClient, "auth_headers", lambda self, *, non_interactive: {})
+    monkeypatch.setattr(HusshIdentityClient, "public_key_b64", lambda self, *, non_interactive: "device-public-key")
     monkeypatch.setattr(PuppyDirectPodRelay, "_wait_for_activation", wait_for_activation)
     monkeypatch.setattr(PuppyDirectPodRelay, "_report_presence", report_presence)
     task = asyncio.create_task(run_profile_direct_relay())
@@ -874,3 +896,24 @@ async def test_profile_stop_retains_lock_until_blocked_admission_settles(
                 await task
             except asyncio.CancelledError:
                 pass
+
+
+@pytest.mark.parametrize("path", [
+    "/u/other", "/u/owner-1/", "/u/owner-1?token=x", "/u/owner-1#x",
+    "/u/owner-1/../owner-1", "/u/%6fwner-1", "/u/owner-1%2f", "/u//owner-1",
+])
+def test_pin_refuses_ambiguous_sandbox_path(tmp_path, path):
+    with pytest.raises(DirectPodRefused):
+        _pin_endpoint(tmp_path, {**_endpoint(), "url": "https://edge.example" + path}, "dev")
+
+
+@pytest.mark.parametrize("change", [
+    {"deployment_target": "user_gcp"}, {"platform": "web"},
+    {"hosting_mode": "hussh_hosted"}, {"deployment_target": "azure"},
+])
+def test_sandbox_binding_requires_mac_and_exact_placement(change):
+    endpoint = {**_endpoint(), "url": "https://edge.example/u/owner-1"}
+    binding = {**_binding(), "url": endpoint["url"], "deployment_target": "ace",
+               "platform": "macos", **change}
+    with pytest.raises(DirectPodRefused):
+        _validate_binding(binding, endpoint, user_id="user-1", device_id="device-1", environment="dev")

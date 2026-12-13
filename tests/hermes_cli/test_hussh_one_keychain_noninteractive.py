@@ -188,6 +188,22 @@ def test_device_control_status_is_non_interactive_by_default(tmp_path: Path) -> 
     assert all(non_interactive for _, non_interactive in keychain.get_calls)
 
 
+@pytest.mark.parametrize("locked", [True, False], ids=["locked", "missing"])
+def test_puppy_admission_never_prompts_or_replaces_signing_key(tmp_path: Path, locked: bool) -> None:
+    from gateway.puppy_direct_pod import _admit
+
+    keychain = _TrackingKeychain(require_approval=locked)
+    client = HusshIdentityClient(profile_home=tmp_path, keychain=keychain, http=SimpleNamespace())
+    _write_connected_identity(client)
+    client._id_token = "in-memory"
+    client._id_token_expires_at = float("inf")
+    with pytest.raises(KeychainInteractionRequiredError):
+        _admit(client)
+    assert keychain.get_calls == [(client._account("device-signing-key"), True)]
+    assert not keychain.set_calls
+    assert client.read_state().device_id == "tdv_keychain_test"
+
+
 def test_vault_status_reads_wrapping_key_non_interactively(tmp_path: Path) -> None:
     keychain = _TrackingKeychain(require_approval=True)
     bridge = HusshVaultBridge(profile_home=tmp_path, keychain=keychain)
