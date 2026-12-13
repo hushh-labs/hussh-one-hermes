@@ -227,6 +227,17 @@ const sidebars: SidebarsConfig = {
                 },
                 {
                   type: 'category',
+                  label: 'mcp',
+                  key: 'skills-bundled-mcp',
+                  collapsed: true,
+                  items: [
+                    'user-guide/skills/bundled/mcp/mcp-hussh-consent-mcp-workflow',
+                    'user-guide/skills/bundled/mcp/mcp-hussh-one-pkm-kyc-engine',
+                    'user-guide/skills/bundled/mcp/mcp-hussh-one-pkm-vault-operations',
+                  ],
+                },
+                {
+                  type: 'category',
                   label: 'media',
                   key: 'skills-bundled-media',
                   collapsed: true,
