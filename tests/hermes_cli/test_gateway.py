@@ -350,7 +350,7 @@ def test_spawn_detached_gateway_starts_retry_watchdog(monkeypatch, tmp_path):
     assert cmd[0] == sys.executable
     assert cmd[1] == "-c"
     script = cmd[2]
-    assert repr(child_cmd) in script
+    assert cmd[3:] == child_cmd
     assert "while True" in script
     assert kwargs["stdin"] is gateway.subprocess.DEVNULL
     assert kwargs["stdout"].name == str(tmp_path / "logs" / "gateway.log")

@@ -91,7 +91,7 @@ def test_unbounded_admission_reaps_dead_process_claims(monkeypatch):
         permit.release()
 
 
-@pytest.mark.macos_only
+@pytest.mark.platforms("macos")
 def test_idle_sleep_assertion_is_owned_and_released(monkeypatch):
     import hermes_cli.config
     monkeypatch.setattr(hermes_cli.config, "load_config_readonly", lambda: {"agent": {"local_keep_awake": True}})
@@ -105,7 +105,7 @@ def test_idle_sleep_assertion_is_owned_and_released(monkeypatch):
     permit.release()
 
 
-@pytest.mark.macos_only
+@pytest.mark.platforms("macos")
 def test_idle_sleep_assertion_can_be_disabled(monkeypatch):
     import hermes_cli.config
     monkeypatch.setattr(hermes_cli.config, "load_config_readonly", lambda: {"agent": {"local_keep_awake": False}})
