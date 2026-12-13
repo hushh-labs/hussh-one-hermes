@@ -56,6 +56,9 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v1
         with:
           ref: ${{ inputs.commit }}
+          # The distribution audit compares tracked changes with the pinned
+          # upstream commit in LICENSES/attribution.toml, even in a test shard.
+          fetch-depth: 0
 
       - name: Install ripgrep (prebuilt binary)
         run: |

@@ -270,10 +270,13 @@ def _apply_additive_schema(path: Path, budget: _Budget | None = None) -> None:
     budget.check()
     with closing(_connect_tracked_db(path, tracking_path=path, timeout=budget.busy_timeout(),
                                      isolation_level=None)) as conn:
-        _reapply_durability_barriers(conn)
+        # On macOS the durability pragmas can parse the entire schema. Charge
+        # that work to the same lock budget, even if a pragma swallows SQLITE_INTERRUPT.
         budget.arm(conn)
-        conn.execute('BEGIN IMMEDIATE')
+        _reapply_durability_barriers(conn)
+        budget.check()
         try:
+            conn.execute('BEGIN IMMEDIATE')
             cursor = conn.cursor()
             apply_declared_schema(cursor, path.parent)
             # Postcondition, still inside the transaction: every declared table/column resolves.

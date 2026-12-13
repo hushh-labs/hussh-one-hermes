@@ -25,6 +25,9 @@ def _hermes_home(tmp_path, monkeypatch):
     import hermes_cli.config as config_mod
 
     importlib.reload(config_mod)
+    # This fixture checks how the credential is persisted. Keep catalog
+    # validation real without depending on a local inference server.
+    monkeypatch.setattr("hermes_cli.models.probe_api_models", lambda *a, **k: {"models": ["local/model"]})
     yield home
     importlib.reload(config_mod)
 

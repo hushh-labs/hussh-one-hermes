@@ -27,9 +27,13 @@ def _run_native_script(script: str) -> str:
             input=script,
             capture_output=True,
             check=False,
-            text=True, encoding="utf-8", errors="replace",
+            text=True,
+            encoding="utf-8",
+            errors="strict",
             timeout=120,
         )
+    except UnicodeError:
+        raise RuntimeError("The native vault prompt returned invalid text.") from None
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("The Hussh One vault prompt timed out.") from exc
     if result.returncode != 0:

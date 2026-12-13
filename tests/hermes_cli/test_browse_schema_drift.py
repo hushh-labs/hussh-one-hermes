@@ -546,7 +546,9 @@ class SlowConnection:
         return getattr(self._conn, name)
     def set_progress_handler(self, handler, n):
         def slow():
-            time.sleep(0.01)
+            # Slow enough to exhaust the budget during schema parsing on macOS,
+            # before BEGIN IMMEDIATE, as well as during the DDL itself.
+            time.sleep(0.02)
             return handler() if handler is not None else 0
         return self._conn.set_progress_handler(slow, 5)
     def close(self):
