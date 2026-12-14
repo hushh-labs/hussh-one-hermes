@@ -315,8 +315,12 @@ def test_endpoint_pin_refuses_same_version_repoint(tmp_path: Path):
 
 
 @pytest.mark.parametrize("refusal", [None, "PUPPY_OWNER_APPROVAL_REQUIRED", "unknown", "hub_timeout", "pod_timeout"])
-@pytest.mark.parametrize("sandbox", [False, True])
-def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, refusal, caplog, sandbox):
+@pytest.mark.parametrize("sandbox,environment", [
+    (False, "dev"), (True, "dev"), (True, "uat"), (True, "production"),
+])
+def test_admission_reuses_trusted_device_key_and_pod_challenge(
+    tmp_path: Path, refusal, caplog, sandbox, environment,
+):
     import logging
 
     caplog.set_level(logging.INFO, logger="gateway.puppy_direct_pod")
@@ -325,6 +329,7 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
     prefix = "/u/owner-1" if sandbox else ""
     if sandbox:
         endpoint.pop("signature")
+        binding["environment"] = endpoint["environment"] = environment
         endpoint["url"] += prefix
         endpoint["signature"] = _signature(endpoint)
         binding.update(deployment_target="ace", platform="macos", url=endpoint["url"])
@@ -407,7 +412,7 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
                 api_base="https://hub.example",
                 user_id="user-1",
                 device_id="device-1",
-                environment="dev",
+                environment=environment,
             )
 
         def auth_headers(self, *, non_interactive):
@@ -456,6 +461,7 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(tmp_path: Path, r
         prefix + "/api/one/pod/session/admit",
     ]
     pin = json.loads((tmp_path / "hussh-one/puppy-pod-pin.json").read_text(encoding="utf-8-sig"))
+    assert pin["environment"] == environment
     assert pin["podKeyId"] == "pod-key-1"
     pin_path = tmp_path / "hussh-one/puppy-pod-pin.json"
     pin_path.write_text("\ufeff" + json.dumps({**pin, "url": "https://previous-pod.example"}), encoding="utf-8")
@@ -896,6 +902,17 @@ async def test_profile_stop_retains_lock_until_blocked_admission_settles(
                 await task
             except asyncio.CancelledError:
                 pass
+
+
+@pytest.mark.parametrize("profile,record", [
+    ("uat", "dev"), ("production", "uat"), ("dev", "production"),
+    ("staging", "staging"), ("prod", "prod"), ("", ""),
+])
+def test_sandbox_pin_rejects_wrong_or_unknown_lane(tmp_path, profile, record):
+    endpoint = {**_endpoint(), "url": "https://edge.example/u/owner-1", "environment": record}
+    with pytest.raises(DirectPodRefused):
+        _pin_endpoint(tmp_path, endpoint, profile)
+    assert not (tmp_path / "hussh-one/puppy-pod-pin.json").exists()
 
 
 @pytest.mark.parametrize("path", [
