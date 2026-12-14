@@ -175,23 +175,23 @@ class CapabilityProfile:
         return payload
 
 
-def _emitted_tool_call(turn: Turn) -> bool:
-    if not turn.tool_calls:
+def _matches_tool_probe(turn: Turn) -> bool:
+    if turn.indeterminate or len(turn.tool_calls) != 1:
         return False
-    first = turn.tool_calls[0] or {}
-    return bool((first.get("function") or {}).get("name"))
-
-
-def _parses_as_json(text: str) -> bool:
-    stripped = (text or "").strip()
-    if stripped.startswith("```"):
-        parts = stripped.split("```")
-        stripped = parts[1] if len(parts) > 1 else stripped
-        if stripped.lstrip().lower().startswith("json"):
-            stripped = stripped.lstrip()[4:]
+    function = turn.tool_calls[0].get("function")
+    if not isinstance(function, dict) or function.get("name") != "record_value":
+        return False
     try:
-        json.loads(stripped.strip())
-        return True
+        return json.loads(function.get("arguments")) == {"name": "colour", "value": "blue"}
+    except (TypeError, ValueError):
+        return False
+
+
+def _matches_schema_probe(turn: Turn) -> bool:
+    if turn.indeterminate:
+        return False
+    try:
+        return json.loads(turn.content) == {"colour": "blue"}
     except (TypeError, ValueError):
         return False
 
@@ -246,7 +246,7 @@ def probe_capabilities(
     )
     profile.capabilities["tool_calling"] = Capability(
         name="tool_calling",
-        supported=_emitted_tool_call(tooled),
+        supported=_matches_tool_probe(tooled),
         evidence=(
             f"tool_calls={len(tooled.tool_calls)} finish={tooled.finish_reason}"
         ),
@@ -255,14 +255,14 @@ def probe_capabilities(
 
     # 3. Structured output.
     schema_turn = _run(
-        messages=[{"role": "user", "content": "What colour is a clear midday sky?"}],
+        messages=[{"role": "user", "content": "Set the colour field to exactly \"blue\"."}],
         response_format=_PROBE_SCHEMA,
         reasoning_effort="none",
     )
     profile.capabilities["json_schema"] = Capability(
         name="json_schema",
-        supported=schema_turn.ok and _parses_as_json(schema_turn.content),
-        evidence=f"finish={schema_turn.finish_reason} content={schema_turn.content[:60]!r}",
+        supported=_matches_schema_probe(schema_turn),
+        evidence=f"finish={schema_turn.finish_reason} exact={_matches_schema_probe(schema_turn)}",
         measured={"reasoning_tokens": schema_turn.reasoning_tokens},
     )
 

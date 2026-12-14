@@ -45,6 +45,8 @@ _DEFAULT_MODEL_TIMEOUT = 60.0
 # Permit bounded prompt prefill before genuine model output. The owner pod
 # allows 95 seconds for the first frame and retains its 120-second deadline.
 _FIRST_MODEL_DATA_TIMEOUT_SECONDS = 90.0
+# Match the private pod's absolute request bound even if its stop frame is lost.
+_REQUEST_DEADLINE_SECONDS = 120.0
 _DEFAULT_HEARTBEAT_SECONDS = 30.0
 _MAX_MODEL_ID_LENGTH = 120
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
@@ -68,6 +70,41 @@ def _capabilities(value: dict[str, Any] | None) -> dict[str, bool]:
         if name in CAPABILITY_NAMES and isinstance(flag, bool):
             declared[name] = flag
     return declared
+
+
+def _model_denials(value: Any) -> dict[str, dict[str, frozenset[str]]]:
+    if value is None:
+        return {}
+    invalid = "Invalid Puppy model capability restrictions"
+    if not isinstance(value, dict):
+        raise ValueError(invalid)
+    result: dict[str, dict[str, frozenset[str]]] = {}
+    for model, runtimes in value.items():
+        if not _reportable_model(model) or not isinstance(runtimes, dict):
+            raise ValueError(invalid)
+        result[model] = {}
+        for runtime, names in runtimes.items():
+            if (not isinstance(runtime, str) or not runtime.strip()
+                    or runtime != runtime.strip().lower()
+                    or not isinstance(names, list)
+                    or any(name not in CAPABILITY_NAMES for name in names)):
+                raise ValueError(invalid)
+            result[model][runtime] = frozenset(names)
+    return result
+
+
+def _model_formats(entries: Any, models: list[str]) -> dict[str, str]:
+    formats: dict[str, str] = {}
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or entry.get("key") not in models:
+            continue
+        model = entry["key"]
+        raw = entry.get("format")
+        fmt = raw.strip().lower() if isinstance(raw, str) else ""
+        if fmt not in {"mlx", "gguf"} or formats.get(model, fmt) != fmt:
+            fmt = ""
+        formats[model] = fmt
+    return formats
 
 
 def _loaded_context_tokens(entries: list[Any], models: list[str]) -> dict[str, int]:
@@ -103,6 +140,23 @@ def _reportable_model(value: Any) -> str:
     if "://" in text or text.startswith("/") or not _MODEL_ID.fullmatch(text):
         return ""
     return text
+
+
+def _stream_delta(chunk: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Only a completed choice or [DONE] can commit a local stream."""
+    if chunk.get("error") is not None:
+        raise ValueError("Local model reported a stream error")
+    choices = chunk.get("choices")
+    if not choices:
+        return {}, False
+    choice = choices[0]
+    finish = choice.get("finish_reason")
+    if finish and finish not in ("stop", "tool_calls", "function_call"):
+        raise ValueError("Local model did not complete its response")
+    delta = choice.get("delta")
+    if delta is not None and not isinstance(delta, dict):
+        raise ValueError("Invalid local model delta")
+    return delta or {}, bool(finish)
 
 
 def _completion_model(chunk: dict[str, Any], selected: str) -> str:
@@ -271,13 +325,38 @@ def _tools(body: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def _valid_tool_selection(payload: dict[str, Any], calls: list[dict[str, Any]]) -> bool:
+    if not calls:
+        return payload.get("tool_choice") != "required"
+    permitted = {tool["function"]["name"] for tool in payload.get("tools", [])}
+    return payload.get("tool_choice") != "none" and all(
+        call["name"] in permitted for call in calls
+    )
+
+
+def _append_tool_deltas(calls: dict[int, dict[str, Any]], delta: dict[str, Any]) -> bool:
+    """Accumulate arguments by call index and report actual progress."""
+    progressed = False
+    for call in delta.get("tool_calls") or []:
+        if not isinstance(call, dict):
+            raise ValueError("Invalid local model tool delta")
+        index = int(call.get("index") or 0)
+        target = calls.setdefault(index, {"id": "", "name": "", "args": ""})
+        function = call.get("function") or {}
+        if call.get("id") or function.get("name") or function.get("arguments"):
+            progressed = True
+        target["id"] = target["id"] or str(call.get("id") or "")
+        target["name"] = target["name"] or str(function.get("name") or "")
+        target["args"] += str(function.get("arguments") or "")
+    return progressed
+
+
 def _completed_tool_calls(calls: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
     function_calls: list[dict[str, Any]] = []
     for call in calls.values():
-        try:
-            args = json.loads(call["args"] or "{}")
-        except json.JSONDecodeError:
-            args = {}
+        args = json.loads(call["args"] or "{}")
+        if not isinstance(args, dict):
+            raise ValueError("Local model returned invalid tool arguments")
         if call["name"]:
             function_calls.append({
                 "id": call["id"],
@@ -298,6 +377,7 @@ class PuppyInferenceRelay:
         model: str | None = None,
         model_api_key: str | None = None,
         capabilities: dict[str, Any] | None = None,
+        unsupported_capabilities: dict[str, Any] | None = None,
     ) -> None:
         self.relay_url = (relay_url or os.getenv("PUPPY_RELAY_URL") or "").strip()
         self.token = (token or os.getenv("PUPPY_RELAY_TOKEN") or "").strip()
@@ -317,6 +397,8 @@ class PuppyInferenceRelay:
             os.getenv("PUPPY_LOCAL_MODEL_TIMEOUT_SECONDS") or _DEFAULT_MODEL_TIMEOUT
         )
         self.capabilities = _capabilities(capabilities)
+        self._denied = _model_denials(unsupported_capabilities)
+        self._formats: dict[str, str] = {}
         self.probe_mode = self._probe_mode()
         if not self.relay_url.startswith(("wss://", "ws://")):
             raise ValueError("PUPPY_RELAY_URL must be a ws:// or wss:// URL")
@@ -440,6 +522,7 @@ class PuppyInferenceRelay:
         default_model = _reportable_model(self.model)
         if default_model not in models:
             default_model = ""
+        self._formats = _model_formats(native_entries, models)
         version = ""
         if models:
             stable = json.dumps(
@@ -460,10 +543,17 @@ class PuppyInferenceRelay:
             "observedAt": observed_at,
         }
 
-    def unsupported_capability(self, request: dict[str, Any]) -> str:
-        """The first capability this request needs that the profile lacks, or ''."""
+    def unsupported_capability(self, request: dict[str, Any], *, model: str | None = None) -> str:
+        """Profile-wide denials always win. A model-specific denial stays local."""
+        selected = model or self.model
+        rules = self._denied.get(selected, {})
+        runtime = self._formats.get(selected)
+        # Missing inventory must not turn a measured denial into permission.
+        denied = rules.get(runtime, []) if runtime else [
+            name for names in rules.values() for name in names
+        ]
         for name in needs_capability(request):
-            if not self.capabilities.get(name, False):
+            if not self.capabilities.get(name, False) or name in denied:
                 return name
         return ""
 
@@ -486,21 +576,16 @@ class PuppyInferenceRelay:
             for name in (request.get("allowedFunctionNames") or [])
             if str(name or "")
         ]
-        if tools and allowed:
-            tools = [
-                tool for tool in tools if tool["function"]["name"] in allowed
-            ] or tools
+        if allowed:
+            tools = [tool for tool in tools if tool["function"]["name"] in allowed]
         if tools:
             payload["tools"] = tools
         choice = _TOOL_CHOICE.get(str(request.get("toolChoice") or ""))
-        if len(allowed) == 1 and tools and choice != "none":
-            # Function selection where the endpoint supports it: one allowed name
-            # is exactly the OpenAI single-function form.
-            payload["tool_choice"] = {
-                "type": "function",
-                "function": {"name": allowed[0]},
-            }
-        elif choice is not None and tools:
+        # LM Studio rejects an object-valued tool_choice. Requiring the sole
+        # permitted declaration has the same semantics on compatible servers.
+        if len(allowed) == 1 and choice != "none":
+            choice = "required"
+        if tools and choice is not None:
             payload["tool_choice"] = choice
         response_format = _response_format(request.get("responseFormat"))
         if response_format is not None:
@@ -564,14 +649,9 @@ class PuppyInferenceRelay:
                 )
             )
 
-    async def _infer(self, request: dict[str, Any], websocket: Any) -> None:
-        request_id = str(request.get("requestId") or "")
-        if not request_id:
-            return
-        started = time.monotonic()
-        first_data_started = asyncio.get_running_loop().time()
-        first_content_at: float | None = None
-        local_events = 0
+    async def _prepare_inference(
+        self, request: dict[str, Any], request_id: str, websocket: Any,
+    ) -> tuple[str, dict[str, Any]] | None:
         selected_model = self.model
         if "model" in request or "catalogVersion" in request:
             requested = _reportable_model(request.get("model"))
@@ -585,7 +665,7 @@ class PuppyInferenceRelay:
                     "type": "inference.error", "requestId": request_id,
                     "code": "MODEL_UNAVAILABLE",
                 }))
-                return
+                return None
             if (
                 not isinstance(request.get("catalogVersion"), str)
                 or request["catalogVersion"] != catalog["catalogVersion"]
@@ -594,9 +674,14 @@ class PuppyInferenceRelay:
                     "type": "inference.error", "requestId": request_id,
                     "code": "STALE_MODEL_CATALOG",
                 }))
-                return
+                return None
             selected_model = requested
-        lacking = self.unsupported_capability(request)
+        elif selected_model in self._denied and needs_capability(request):
+            await self.model_catalog()
+        lacking = self.unsupported_capability(request, model=selected_model)
+        payload = self._payload(request, model=selected_model)
+        if (request.get("allowedFunctionNames") or request.get("toolChoice") == "any") and not payload.get("tools"):
+            lacking = "tool_calling"
         if lacking:
             # Refuse BEFORE the local model is called. The pod maps this code to a
             # typed refusal, never to "unavailable" and never to a fallback.
@@ -608,8 +693,23 @@ class PuppyInferenceRelay:
                     "capability": lacking,
                 })
             )
+            return None
+        return selected_model, payload
+
+    async def _infer(self, request: dict[str, Any], websocket: Any) -> None:
+        request_id = str(request.get("requestId") or "")
+        if not request_id:
             return
-        payload = self._payload(request, model=selected_model)
+        started = time.monotonic()
+        loop = asyncio.get_running_loop()
+        first_data_started = loop.time()
+        hard_stop = first_data_started + _REQUEST_DEADLINE_SECONDS
+        first_content_at: float | None = None
+        local_events = 0
+        prepared = await self._prepare_inference(request, request_id, websocket)
+        if prepared is None:
+            return
+        selected_model, payload = prepared
         headers = (
             {"Authorization": f"Bearer {self.model_api_key}"}
             if self.model_api_key
@@ -663,7 +763,9 @@ class PuppyInferenceRelay:
             return
         try:
             first_data_timeout = max(self.model_timeout, _FIRST_MODEL_DATA_TIMEOUT_SECONDS)
-            first_data_deadline = first_data_started + first_data_timeout
+            first_data_deadline = min(first_data_started + first_data_timeout, hard_stop)
+            if loop.time() >= first_data_deadline:
+                raise httpx.ReadTimeout("Local inference expired before dispatch")
             timeout = httpx.Timeout(self.model_timeout, read=first_data_timeout)
             async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 async with (
@@ -682,7 +784,7 @@ class PuppyInferenceRelay:
                         getattr(response, "status_code", "unknown"),
                     )
                     async for line in response.aiter_lines():
-                        if asyncio.get_running_loop().time() >= data_deadline.when():
+                        if loop.time() >= data_deadline.when():
                             raise httpx.ReadTimeout("Local inference exceeded its data deadline")
                         if not line.startswith("data:"):
                             continue
@@ -693,21 +795,14 @@ class PuppyInferenceRelay:
                             chunk = json.loads(raw)
                         except json.JSONDecodeError:
                             continue
-                        # A local worker can fail after HTTP 200 and report the error in-band.
-                        if chunk.get("error") is not None:
-                            raise ValueError("Local model reported a stream error")
+                        delta, finished = _stream_delta(chunk)
                         observed_model = _completion_model(chunk, selected_model) or observed_model
-                        choices = chunk.get("choices") or []
-                        delta = (
-                            choices[0].get("delta")
-                            if choices and isinstance(choices[0], dict)
-                            else {}
-                        )
                         thought = reasoning_delta(delta)
-                        text = delta.get("content") if isinstance(delta, dict) else None
-                        if thought or (isinstance(text, str) and text):
+                        text = delta.get("content")
+                        tool_progress = _append_tool_deltas(calls, delta)
+                        if tool_progress or thought or (isinstance(text, str) and text):
                             data_deadline.reschedule(
-                                asyncio.get_running_loop().time() + self.model_timeout
+                                min(hard_stop, loop.time() + self.model_timeout)
                             )
                         await reasoning.add(thought)
                         if isinstance(text, str) and text:
@@ -726,28 +821,19 @@ class PuppyInferenceRelay:
                                     "text": text,
                                 })
                             )
-                        for call in (
-                            (delta.get("tool_calls") or [])
-                            if isinstance(delta, dict)
-                            else []
-                        ):
-                            if not isinstance(call, dict):
-                                continue
-                            index = int(call.get("index") or 0)
-                            target = calls.setdefault(
-                                index, {"id": "", "name": "", "args": ""}
-                            )
-                            target["id"] = target["id"] or str(call.get("id") or "")
-                            function = call.get("function") or {}
-                            if call.get("id") or function.get("name") or function.get("arguments"):
-                                data_deadline.reschedule(
-                                    asyncio.get_running_loop().time() + self.model_timeout
-                                )
-                            target["name"] = target["name"] or str(
-                                function.get("name") or ""
-                            )
-                            target["args"] += str(function.get("arguments") or "")
+                        if finished:
+                            break
+                    else:
+                        # A bare EOF after a delta is a broken stream. Never let
+                        # partial text or tool arguments become a saved result.
+                        raise ValueError("Local model stream ended without a terminal")
             function_calls = _completed_tool_calls(calls)
+            if not _valid_tool_selection(payload, function_calls):
+                await websocket.send(json.dumps({
+                    "type": "inference.error", "requestId": request_id,
+                    "code": UNSUPPORTED_CAPABILITY_CODE, "capability": "tool_calling",
+                }))
+                return
             await reasoning.flush()
             if not local_events and not function_calls:
                 raise ValueError("Local model returned no answer or tool call")

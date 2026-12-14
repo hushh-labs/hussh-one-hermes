@@ -1274,6 +1274,27 @@ auxiliary:
 The summary model **must** have a context window at least as large as your main agent model's. The compressor sends the full middle section of the conversation to the summary model — if that model's context window is smaller than the main model's, the summarization call will fail with a context length error. When this happens, the middle turns are **dropped without a summary**, losing conversation context silently. If you override the model, verify its context length meets or exceeds your main model's.
 :::
 
+## Puppy model capabilities
+
+Use `hussh_one.puppy.unsupported_capabilities` in the trusted computer's profile
+when qualification shows that a specific local model and format cannot reliably
+perform a task. The default is an empty mapping. In this example, the relay
+refuses structured output for one MLX model while keeping chat and tools available.
+
+```yaml
+hussh_one:
+  puppy:
+    unsupported_capabilities:
+      qwen/qwen4-35b-a3b:
+        mlx: [json_schema]
+```
+
+Use the exact model identifier from the local catalog. The relay checks the
+format (`mlx` or `gguf`) and returns `UNSUPPORTED_CAPABILITY` before inference
+when a request needs a restricted feature. If the format is missing or ambiguous,
+all restrictions for that model apply. The relay never switches models to
+satisfy the request. Restart the direct relay after editing the profile.
+
 ## Gateway Turn Lease Timeout
 
 The gateway serializes turns by their resolved session ID so two routing keys
