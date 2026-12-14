@@ -971,3 +971,97 @@ async def test_interrupted_model_text_needs_a_real_terminal(monkeypatch, termina
     assert [frame["type"] for frame in socket.frames[1:]] == (
         ["inference.result", "inference.done"] if terminal == "stop" else ["inference.error"]
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["short", "blocked", "lost", "bare_eof", "headers"])
+async def test_mlx_stop_owns_worker_until_drain_and_fences_crashes(monkeypatch, tmp_path, outcome):
+    import hermes_constants
+    from agent.local_admission import acquire_process_permit
+
+    monkeypatch.setattr(hermes_constants, "get_default_hermes_root", lambda: tmp_path)
+    monkeypatch.setattr(relay_mod, "_MLX_DRAIN_SECONDS", 0.1)
+    started, resume = asyncio.Event(), asyncio.Event()
+    events = []
+
+    class Stream(_Stream):
+        async def __aenter__(self):
+            if outcome == "headers":
+                started.set()
+                await resume.wait()
+            return self
+
+        async def aiter_lines(self):
+            started.set()
+            await resume.wait()
+            if outcome == "lost":
+                raise relay_mod.httpx.RemoteProtocolError("connection lost")
+            if outcome == "bare_eof":
+                return
+            yield 'data: {"choices":[{"delta":{"content":"discard"}}]}'
+            events.append("terminal")
+            yield "data: [DONE]"
+
+        async def __aexit__(self, *args):
+            events.append("closed")
+
+    class Client(_Client):
+        def stream(self, method, url, json=None, headers=None):
+            assert json["ttl"] == 300
+            events.append("post")
+            return Stream([])
+
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", Client)
+    relay = _relay()
+    relay._formats[relay.model] = "mlx"
+    socket = _Socket()
+    turn = asyncio.create_task(relay._infer({"requestId": "owned"}, socket))
+    await asyncio.wait_for(started.wait(), 2)
+    if outcome not in ("lost", "bare_eof"):
+        turn.cancel()
+        await asyncio.sleep(0)
+        with pytest.raises(TimeoutError):
+            acquire_process_permit("http://localhost:1234/v1|second", 1, 0, "interactive")
+        if outcome != "blocked":
+            resume.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(turn, 2)
+        assert socket.frames == []
+    else:
+        resume.set()
+        await asyncio.wait_for(turn, 2)
+        assert [row["type"] for row in socket.frames] == ["inference.error"]
+    if outcome in ("short", "headers"):
+        assert events == ["post", "terminal", "closed"]
+        acquire_process_permit("http://localhost:1234/v1|second", 1, 0, "interactive").release()
+    else:
+        assert events == ["post", "closed"]
+        await relay._infer({"requestId": "next"}, socket)
+        assert socket.frames[-1]["code"] == "LOCAL_MODEL_OVERLOADED"
+        assert events.count("post") == 1
+
+
+@pytest.mark.asyncio
+async def test_mlx_terminal_is_drained_before_success_and_next_turn(monkeypatch, tmp_path):
+    import hermes_constants
+
+    monkeypatch.setattr(hermes_constants, "get_default_hermes_root", lambda: tmp_path)
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(_Client, "seen", [])
+    monkeypatch.setattr(_Client, "lines", [
+        'data: {"choices":[{"delta":{"content":"text"}}]}',
+        'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+        'data: {"choices":[{"delta":{"content":"late"}}]}',
+        "data: [DONE]",
+    ])
+    relay = _relay()
+    relay._formats[relay.model] = "mlx"
+    for request_id in ("first", "next"):
+        socket = _Socket()
+        await relay._infer({"requestId": request_id}, socket)
+        assert [r["type"] for r in socket.frames] == [
+            "inference.delta", "inference.result", "inference.done",
+        ]
+        assert socket.frames[0]["text"] == "text"
+    assert len(_Client.seen) == 2
+    assert all(post["json"]["ttl"] == 300 for post in _Client.seen)

@@ -114,3 +114,28 @@ def test_idle_sleep_assertion_can_be_disabled(monkeypatch):
         assert permit._awake_process is None
     finally:
         permit.release()
+
+
+def test_studio_serializes_across_models_and_profiles_then_recovers(monkeypatch, tmp_path):
+    import hermes_constants
+    from agent import local_admission
+
+    monkeypatch.setattr(hermes_constants, "get_default_hermes_root", lambda: tmp_path)
+    first = "http://127.0.0.1:1234/v1|qwen"
+    second = "http://localhost:1234/v1|gemma"
+    permit = acquire_process_permit(first, None, 0, "interactive")
+    assert permit._awake_process is None
+    try:
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path / "profiles" / "other"))
+        with pytest.raises(TimeoutError, match="occupied"):
+            acquire_process_permit(second, None, 0, "background")
+        permit.cooldown = 60
+    finally:
+        permit.release()
+    with pytest.raises(TimeoutError, match="recovering"):
+        acquire_process_permit(second, None, 0, "interactive")
+    with local_admission._queue_connection(True) as conn:
+        assert conn.execute("SELECT count(*) FROM inference_queue").fetchone()[0] == 0
+        conn.execute("UPDATE cooldown SET until=0")
+    conn.close()
+    acquire_process_permit(second, None, 0, "interactive").release()
