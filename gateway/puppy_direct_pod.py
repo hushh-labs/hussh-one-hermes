@@ -215,7 +215,7 @@ def _verify_hub_signature(payload: dict[str, Any], signature: str, keys: dict[st
 def _sandbox_endpoint(url: str, owner: str, environment: str) -> bool:
     # The signed hub endpoint pins the origin. Require the exact, unescaped owner path.
     return bool(
-        environment == "dev"
+        environment in {"dev", "uat", "production"}
         and re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", owner)
         and re.fullmatch(r"https://[A-Za-z0-9.-]+/u/" + re.escape(owner), url)
     )
