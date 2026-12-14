@@ -27,8 +27,9 @@ async def run_profile_direct_relay(
     except Exception:
         if not supervised:
             raise
-        logger.warning("puppy_direct.profile_configuration_unavailable")
-        return
+        # A clean exit disables supervisor retries. A temporarily unreadable
+        # profile is distinct from an explicit opt-out or an owner refusal.
+        raise RuntimeError("Puppy profile configuration unavailable") from None
     hussh = config.get("hussh_one")
     puppy = hussh.get("puppy") if isinstance(hussh, dict) else None
     if supervised and (not isinstance(puppy, dict) or puppy.get("auto_start") is not True):

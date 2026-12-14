@@ -528,7 +528,7 @@ async def test_prefill_deadline_changes_only_on_real_model_progress(monkeypatch)
         async def aiter_lines(self):
             for line in [
                 ": heartbeat",
-                'data: {"model":"gemma","choices":[{"delta":{"role":"assistant"}}]}',
+                'data: {"model":"qwen3-30b-a3b-mlx","choices":[{"delta":{"role":"assistant"}}]}',
                 'data: {"choices":[{"delta":{"reasoning_content":"working"}}]}',
                 "data: {}",
                 'data: {"choices":[{"delta":{"content":"hello"}}]}',
@@ -538,7 +538,8 @@ async def test_prefill_deadline_changes_only_on_real_model_progress(monkeypatch)
                 yield line
 
     class Client(_Client):
-        def __init__(self, *, timeout):
+        def __init__(self, *, timeout, trust_env):
+            assert trust_env is False
             assert timeout.read == 90.0
             assert timeout.connect == 60.0
 
@@ -560,6 +561,10 @@ async def test_prefill_deadline_changes_only_on_real_model_progress(monkeypatch)
 @pytest.mark.asyncio
 async def test_remote_catalog_and_selected_turn_use_only_fresh_local_models(monkeypatch):
     class _CatalogClient(_Client):
+        def __init__(self, *args, **kwargs):
+            assert kwargs.get("trust_env") is False
+            super().__init__(*args, **kwargs)
+
         inventory = [
             {"id": "qwen3-30b-a3b-mlx"},
             {"id": "gemma-3-27b-it"},
@@ -665,7 +670,7 @@ async def test_the_result_names_the_model_that_answered_and_never_the_endpoint_o
 
 
 @pytest.mark.asyncio
-async def test_a_server_model_that_looks_like_an_endpoint_falls_back_to_the_resident_id(
+async def test_a_server_model_that_looks_like_an_endpoint_is_unreported(
     monkeypatch,
 ):
     _Client.lines = [
@@ -680,7 +685,7 @@ async def test_a_server_model_that_looks_like_an_endpoint_falls_back_to_the_resi
     result = next(
         frame for frame in socket.frames if frame["type"] == "inference.result"
     )
-    assert result["model"] == "qwen3-30b-a3b-mlx"
+    assert result["model"] == ""
     assert "127.0.0.1" not in json_module.dumps(socket.frames)
 
 
@@ -766,3 +771,54 @@ async def test_dev_residency_only_loads_absent_default(monkeypatch, resident):
     assert not requests
     await ensure_local_model_loaded(model="qwen", model_url="http://127.0.0.1:1234/v1", model_api_key=None)
     assert requests == [("GET", "/api/v1/models")] + ([] if resident else [("POST", "/api/v1/models/load")])
+
+
+@pytest.mark.asyncio
+async def test_unreported_model_does_not_inherit_selected_identity(monkeypatch):
+    _Client.lines = ['data: {"choices":[{"delta":{"content":"ok"}}]}', "data: [DONE]"]
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    socket = _Socket()
+    await _relay()._infer({"requestId": "r", "messages": [{"role": "user", "text": "hi"}]}, socket)
+    assert socket.frames[-2]["model"] == ""
+    assert socket.frames[-1]["type"] == "inference.done"
+
+
+@pytest.mark.asyncio
+async def test_model_mismatch_never_streams_the_mismatched_chunk(monkeypatch):
+    _Client.lines = [
+        'data: {"model":"other","choices":[{"delta":{"content":"unexpected"}}]}',
+        "data: [DONE]",
+    ]
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    socket = _Socket()
+    await _relay()._infer({"requestId": "r", "messages": [{"role": "user", "text": "hi"}]}, socket)
+    assert [f["type"] for f in socket.frames] == ["inference.error"]
+    assert "unexpected" not in json_module.dumps(socket.frames)
+
+
+@pytest.mark.asyncio
+async def test_sealed_heartbeat_detects_model_loss_and_recovery_without_inventory_churn(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    relay = _relay()
+    socket = _Socket()
+    inventory = AsyncMock(side_effect=[
+        {"status": status, "observedAt": tick, "loadedContextTokens": capacity}
+        for tick, (status, capacity) in enumerate([
+            ("available", {}), ("available", {}), ("unavailable", {}),
+            ("available", {}), ("available", {"model": 4096}),
+        ])
+    ])
+    monkeypatch.setattr(relay, "model_catalog", inventory)
+    await relay.publish_catalog(socket)
+    monkeypatch.setattr(asyncio, "sleep", AsyncMock(side_effect=[None] * 4 + [asyncio.CancelledError()]))
+    with pytest.raises(asyncio.CancelledError):
+        await relay._heartbeat(socket, refresh_catalog=True)
+    assert [f["status"] for f in socket.frames if f.get("type") == "relay.status"] == [
+        "ready", "offline", "ready",
+    ]
+    assert [f["observedAt"] for f in socket.frames if "observedAt" in f] == [0, 2, 3, 4]
+    assert [f["status"] for f in socket.frames if f.get("type") == "relay.heartbeat"] == [
+        "ready", "offline", "ready", "ready",
+    ]

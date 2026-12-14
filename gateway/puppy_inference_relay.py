@@ -105,6 +105,13 @@ def _reportable_model(value: Any) -> str:
     return text
 
 
+def _completion_model(chunk: dict[str, Any], selected: str) -> str:
+    reported = _reportable_model(chunk.get("model"))
+    if reported and selected != "local" and reported != selected:
+        raise ValueError("Local model does not match the selection")
+    return reported
+
+
 def _relay_tls(url: str) -> ssl.SSLContext | None:
     """Use a verified CA bundle even without Python's optional OS cert install."""
     if not url.startswith("wss://"):
@@ -294,6 +301,8 @@ class PuppyInferenceRelay:
     ) -> None:
         self.relay_url = (relay_url or os.getenv("PUPPY_RELAY_URL") or "").strip()
         self.token = (token or os.getenv("PUPPY_RELAY_TOKEN") or "").strip()
+        self._catalog_lock = asyncio.Lock()
+        self._published_catalog: dict[str, Any] = {}
         self.device_id = (device_id or os.getenv("PUPPY_DEVICE_ID") or "").strip()
         self.model_url = (
             model_url
@@ -377,7 +386,7 @@ class PuppyInferenceRelay:
                 {"Authorization": f"Bearer {self.model_api_key}"}
                 if self.model_api_key else {}
             )
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(timeout=3.0, trust_env=False) as client:
                 async def read_bounded(url: str) -> Any:
                     async with client.stream("GET", url, headers=headers) as response:
                         response.raise_for_status()
@@ -514,7 +523,22 @@ class PuppyInferenceRelay:
             payload["seed"] = seed
         return payload
 
-    async def _heartbeat(self, websocket: Any) -> None:
+    async def publish_catalog(self, websocket: Any) -> None:
+        """Only a sealed pod link receives inventory and capacity changes."""
+        async with self._catalog_lock:
+            catalog = await self.model_catalog()
+            snapshot = {k: v for k, v in catalog.items() if k != "observedAt"}
+            if snapshot != self._published_catalog:
+                await websocket.send(json.dumps(catalog))
+                if snapshot["status"] != self._published_catalog.get("status"):
+                    await websocket.send(json.dumps({
+                        "type": "relay.status",
+                        "status": "ready" if snapshot["status"] == "available" else "offline",
+                        "deviceId": self.device_id,
+                    }))
+                self._published_catalog = snapshot
+
+    async def _heartbeat(self, websocket: Any, *, refresh_catalog: bool = False) -> None:
         try:
             interval = float(
                 os.getenv("PUPPY_RELAY_HEARTBEAT_SECONDS") or _DEFAULT_HEARTBEAT_SECONDS
@@ -524,11 +548,16 @@ class PuppyInferenceRelay:
         interval = max(10.0, min(interval, 120.0))
         while True:
             await asyncio.sleep(interval + random.uniform(-2.0, 2.0))
+            status = "ready"
+            if refresh_catalog:
+                await self.publish_catalog(websocket)
+                if self._published_catalog.get("status") != "available":
+                    status = "offline"
             await websocket.send(
                 json.dumps(
                     {
                         "type": "relay.heartbeat",
-                        "status": "ready",
+                        "status": status,
                         "deviceId": self.device_id,
                     },
                     separators=(",", ":"),
@@ -636,7 +665,7 @@ class PuppyInferenceRelay:
             first_data_timeout = max(self.model_timeout, _FIRST_MODEL_DATA_TIMEOUT_SECONDS)
             first_data_deadline = first_data_started + first_data_timeout
             timeout = httpx.Timeout(self.model_timeout, read=first_data_timeout)
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 async with (
                     asyncio.timeout_at(first_data_deadline) as data_deadline,
                     client.stream(
@@ -667,9 +696,7 @@ class PuppyInferenceRelay:
                         # A local worker can fail after HTTP 200 and report the error in-band.
                         if chunk.get("error") is not None:
                             raise ValueError("Local model reported a stream error")
-                        observed_model = observed_model or _reportable_model(
-                            chunk.get("model")
-                        )
+                        observed_model = _completion_model(chunk, selected_model) or observed_model
                         choices = chunk.get("choices") or []
                         delta = (
                             choices[0].get("delta")
@@ -729,9 +756,8 @@ class PuppyInferenceRelay:
                     "type": "inference.result",
                     "requestId": request_id,
                     "functionCalls": function_calls,
-                    # The model that answered: what the server reported for
-                    # this completion, else the configured resident id.
-                    "model": observed_model or _reportable_model(selected_model),
+                    # A configured default is not evidence of which model ran.
+                    "model": observed_model,
                 })
             )
             await websocket.send(
