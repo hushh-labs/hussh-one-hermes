@@ -19,7 +19,7 @@ import re
 import time
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Literal
+from typing import TYPE_CHECKING, Any, Callable, Literal, TypedDict
 from urllib.parse import urlsplit
 
 from cryptography.exceptions import InvalidSignature
@@ -522,6 +522,12 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
     return binding, session
 
 
+class _ModelOptions(TypedDict):
+    model_url: str | None
+    model: str | None
+    model_api_key: str | None
+
+
 class PuppyDirectPodRelay:
     def __init__(
         self,
@@ -533,9 +539,10 @@ class PuppyDirectPodRelay:
         wait_for_activation: bool = False,
         presence: PresencePublisher | None = None,
         keep_model_loaded: bool = False,
+        unsupported_capabilities: dict[str, Any] | None = None,
     ) -> None:
         self.identity = identity
-        self.model_options = {
+        self.model_options: _ModelOptions = {
             "model_url": model_url,
             "model": model,
             "model_api_key": model_api_key,
@@ -549,6 +556,7 @@ class PuppyDirectPodRelay:
         self._last_work = time.monotonic()
         self._presence = presence
         self._keep_model_loaded = keep_model_loaded
+        self._unsupported_capabilities = unsupported_capabilities
         self._model_ack: dict[str, Any] | None = None
         self._stopping = threading.Event()
 
@@ -814,7 +822,8 @@ class PuppyDirectPodRelay:
             + "/api/one/puppy/relay"
         )
         model = PuppyInferenceRelay(
-            relay_url=url, token=token, device_id=device_id, **self.model_options
+            relay_url=url, token=token, device_id=device_id,
+            unsupported_capabilities=self._unsupported_capabilities, **self.model_options
         )
         ephemeral = X25519PrivateKey.generate()
         public = ephemeral.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)

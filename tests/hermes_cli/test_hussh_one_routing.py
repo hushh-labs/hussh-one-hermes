@@ -292,3 +292,29 @@ class TestADeadModelFailsLoudly:
             mod.complete = original
         assert prof.failed is True
         assert prof.capabilities == {}
+
+
+@pytest.mark.parametrize("content, expected", [
+    ('{"colour":"blue"}', True),
+    ('{"colour":"value"}', False),
+    ('{"colour":"blue","extra":true}', False),
+    ('```json\n{"colour":"blue"}\n```', False),
+    ('', False),
+])
+def test_schema_probe_requires_exact_usable_answer(content, expected):
+    turn = R.Turn(model="test", ok=True, content=content)
+    assert P._matches_schema_probe(turn) is expected
+    turn.truncated = True
+    assert not P._matches_schema_probe(turn)
+
+
+def test_tool_probe_checks_name_and_full_arguments():
+    fn = {"name": "record_value", "arguments": '{"name":"colour","value":"blue"}'}
+    turn = R.Turn(model="test", ok=True, tool_calls=[{"function": fn}])
+    assert P._matches_tool_probe(turn)
+    fn["name"] = "another_action"
+    assert not P._matches_tool_probe(turn)
+    fn["name"] = "record_value"
+    for args in ('{}', '{"name":"colour","value":"red"}', "{"):
+        fn["arguments"] = args
+        assert not P._matches_tool_probe(turn)

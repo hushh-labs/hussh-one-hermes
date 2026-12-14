@@ -310,10 +310,7 @@ def test_the_payload_maps_schema_tool_choice_sampling_and_seed():
         "type": "json_schema",
         "json_schema": {"name": "response", "schema": {"type": "object"}},
     }
-    assert payload["tool_choice"] == {
-        "type": "function",
-        "function": {"name": "lookup"},
-    }
+    assert payload["tool_choice"] == "required"
     assert [tool["function"]["name"] for tool in payload["tools"]] == ["lookup"]
     assert payload["top_p"] == 0.9
     assert payload["stop"] == ["END"]
@@ -741,7 +738,7 @@ async def test_tool_call_without_text_is_a_valid_completion(monkeypatch):
     _Client.lines = ["data: " + json_module.dumps(chunk), "data: [DONE]"]
     monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
     socket = _Socket()
-    await _relay()._infer({"requestId": "tool-only"}, socket)
+    await _relay()._infer({"requestId": "tool-only", "tools": [{"name": "lookup"}]}, socket)
     result, done = socket.frames
     assert result["type"] == "inference.result"
     assert result["functionCalls"] == [{"id": "call-7", "name": "lookup", "args": {}}]
@@ -822,3 +819,92 @@ async def test_sealed_heartbeat_detects_model_loss_and_recovery_without_inventor
     assert [f["status"] for f in socket.frames if f.get("type") == "relay.heartbeat"] == [
         "ready", "offline", "ready", "ready",
     ]
+
+
+@pytest.mark.asyncio
+async def test_qualification_is_scoped_to_model_and_runtime_and_never_expands_profile(monkeypatch):
+    class Inventory(_Client):
+        runtime = "mlx"
+
+        def stream(self, method, url, json=None, headers=None):
+            assert method == "GET", "denied request must never reach inference"
+            if url.endswith("/api/v1/models"):
+                return _Stream([json_module.dumps({"models": [
+                    {"key": name, "type": "llm", "format": self.runtime}
+                    for name in ("alpha", "beta")
+                ]})])
+            return _Stream([json_module.dumps({"data": [{"id": "alpha"}, {"id": "beta"}]})])
+
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", Inventory)
+    relay = _relay(model="beta", capabilities={"tool_calling": False},
+                   unsupported_capabilities={"alpha": {"mlx": ["json_schema"]}})
+    request = {"requestId": "r", "responseFormat": {"type": "json_schema", "jsonSchema": {"type": "object"}}}
+    assert relay.unsupported_capability(request, model="alpha") == "json_schema"
+    cat = await relay.model_catalog()
+    socket = _Socket()
+    await relay._infer(dict(request, model="alpha", catalogVersion=cat["catalogVersion"]), socket)
+    assert socket.frames == [{"type": "inference.error", "requestId": "r",
+                              "code": "UNSUPPORTED_CAPABILITY", "capability": "json_schema"}]
+    assert not relay.unsupported_capability(request, model="beta")
+    assert not relay.unsupported_capability({}, model="alpha")
+    assert relay.unsupported_capability({"tools": [{"name": "x"}]}, model="beta") == "tool_calling"
+    Inventory.runtime = "gguf"
+    await relay.model_catalog()
+    assert not relay.unsupported_capability(request, model="alpha")
+    assert "alpha" not in json_module.dumps(relay.hello())
+
+
+@pytest.mark.asyncio
+async def test_named_call_never_widens_to_all_tools_or_accepts_a_different_one(monkeypatch):
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(_Client, "seen", [])
+    request = {"requestId": "x", "tools": [{"name": "read"}, {"name": "other"}],
+               "allowedFunctionNames": ["absent"], "toolChoice": "any"}
+    relay = _relay()
+    socket = _Socket()
+    await relay._infer(request, socket)
+    assert not _Client.seen
+    assert socket.frames[0]["code"] == "UNSUPPORTED_CAPABILITY"
+    request["allowedFunctionNames"] = ["read"]
+    for name, accepted in (("other", False), ("read", True)):
+        call = {"index": 0, "id": "call", "function": {"name": name, "arguments": "{}"}}
+        chunk = {"choices": [{"delta": {"tool_calls": [call]}}]}
+        monkeypatch.setattr(_Client, "lines", ["data: " + json_module.dumps(chunk), "data: [DONE]"])
+        socket = _Socket()
+        await relay._infer(request, socket)
+        sent = _Client.seen[-1]["json"]
+        assert sent["tool_choice"] == "required"
+        assert [fn["function"]["name"] for fn in sent["tools"]] == ["read"]
+        if accepted:
+            assert socket.frames[-1]["type"] == "inference.done"
+        else:
+            assert socket.frames[-1]["code"] == "UNSUPPORTED_CAPABILITY"
+
+
+@pytest.mark.parametrize("args", ["{", "null", "[]"])
+def test_malformed_tool_arguments_are_not_repaired_to_an_empty_call(args):
+    with pytest.raises(ValueError):
+        relay_mod._completed_tool_calls({0: {"name": "read", "id": "call", "args": args}})
+
+@pytest.mark.parametrize("rules", [
+    [], {"alpha": None}, {"alpha": {"mlx": "json_schema"}},
+    {"alpha": {"mlx": ["other"]}}, {"alpha": {"": []}},
+])
+def test_malformed_capability_denials_are_rejected(rules):
+    with pytest.raises(ValueError, match="capability restrictions"):
+        _relay(unsupported_capabilities=rules)
+
+
+def test_ambiguous_formats_preserve_the_denial_and_no_unadvertised_call_is_accepted():
+    items = [{"key": "a", "format": " MLX "}]
+    assert relay_mod._model_formats(items, ["a"]) == {"a": "mlx"}
+    items += [{"key": "a", "format": "gguf"}, {"key": "a", "format": "mlx"}]
+    assert relay_mod._model_formats(items, ["a"]) == {"a": ""}
+    assert relay_mod._model_formats([{"key": "a", "format": 1}], ["a"]) == {"a": ""}
+    tools = [{"name": "lookup"}]
+    for mode in ("any", "auto", "none"):
+        body = _relay()._payload({"tools": tools, "toolChoice": mode})
+        assert not relay_mod._valid_tool_selection(body, [{"name": "write"}])
+        assert relay_mod._valid_tool_selection(body, [{"name": "lookup"}]) is (mode != "none")
+    assert not relay_mod._valid_tool_selection({}, [{"name": "lookup"}])
+    assert not relay_mod._valid_tool_selection({"tool_choice": "required"}, [])
