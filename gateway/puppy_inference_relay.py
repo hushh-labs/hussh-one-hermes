@@ -45,6 +45,8 @@ _DEFAULT_MODEL_TIMEOUT = 60.0
 # Permit bounded prompt prefill before genuine model output. The owner pod
 # allows 95 seconds for the first frame and retains its 120-second deadline.
 _FIRST_MODEL_DATA_TIMEOUT_SECONDS = 90.0
+# Match the private pod's absolute request bound even if its stop frame is lost.
+_REQUEST_DEADLINE_SECONDS = 120.0
 _DEFAULT_HEARTBEAT_SECONDS = 30.0
 _MAX_MODEL_ID_LENGTH = 120
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
@@ -138,6 +140,23 @@ def _reportable_model(value: Any) -> str:
     if "://" in text or text.startswith("/") or not _MODEL_ID.fullmatch(text):
         return ""
     return text
+
+
+def _stream_delta(chunk: dict[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Only a completed choice or [DONE] can commit a local stream."""
+    if chunk.get("error") is not None:
+        raise ValueError("Local model reported a stream error")
+    choices = chunk.get("choices")
+    if not choices:
+        return {}, False
+    choice = choices[0]
+    finish = choice.get("finish_reason")
+    if finish and finish not in ("stop", "tool_calls", "function_call"):
+        raise ValueError("Local model did not complete its response")
+    delta = choice.get("delta")
+    if delta is not None and not isinstance(delta, dict):
+        raise ValueError("Invalid local model delta")
+    return delta or {}, bool(finish)
 
 
 def _completion_model(chunk: dict[str, Any], selected: str) -> str:
@@ -313,6 +332,23 @@ def _valid_tool_selection(payload: dict[str, Any], calls: list[dict[str, Any]]) 
     return payload.get("tool_choice") != "none" and all(
         call["name"] in permitted for call in calls
     )
+
+
+def _append_tool_deltas(calls: dict[int, dict[str, Any]], delta: dict[str, Any]) -> bool:
+    """Accumulate arguments by call index and report actual progress."""
+    progressed = False
+    for call in delta.get("tool_calls") or []:
+        if not isinstance(call, dict):
+            raise ValueError("Invalid local model tool delta")
+        index = int(call.get("index") or 0)
+        target = calls.setdefault(index, {"id": "", "name": "", "args": ""})
+        function = call.get("function") or {}
+        if call.get("id") or function.get("name") or function.get("arguments"):
+            progressed = True
+        target["id"] = target["id"] or str(call.get("id") or "")
+        target["name"] = target["name"] or str(function.get("name") or "")
+        target["args"] += str(function.get("arguments") or "")
+    return progressed
 
 
 def _completed_tool_calls(calls: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
@@ -665,7 +701,9 @@ class PuppyInferenceRelay:
         if not request_id:
             return
         started = time.monotonic()
-        first_data_started = asyncio.get_running_loop().time()
+        loop = asyncio.get_running_loop()
+        first_data_started = loop.time()
+        hard_stop = first_data_started + _REQUEST_DEADLINE_SECONDS
         first_content_at: float | None = None
         local_events = 0
         prepared = await self._prepare_inference(request, request_id, websocket)
@@ -725,7 +763,9 @@ class PuppyInferenceRelay:
             return
         try:
             first_data_timeout = max(self.model_timeout, _FIRST_MODEL_DATA_TIMEOUT_SECONDS)
-            first_data_deadline = first_data_started + first_data_timeout
+            first_data_deadline = min(first_data_started + first_data_timeout, hard_stop)
+            if loop.time() >= first_data_deadline:
+                raise httpx.ReadTimeout("Local inference expired before dispatch")
             timeout = httpx.Timeout(self.model_timeout, read=first_data_timeout)
             async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 async with (
@@ -744,7 +784,7 @@ class PuppyInferenceRelay:
                         getattr(response, "status_code", "unknown"),
                     )
                     async for line in response.aiter_lines():
-                        if asyncio.get_running_loop().time() >= data_deadline.when():
+                        if loop.time() >= data_deadline.when():
                             raise httpx.ReadTimeout("Local inference exceeded its data deadline")
                         if not line.startswith("data:"):
                             continue
@@ -755,21 +795,14 @@ class PuppyInferenceRelay:
                             chunk = json.loads(raw)
                         except json.JSONDecodeError:
                             continue
-                        # A local worker can fail after HTTP 200 and report the error in-band.
-                        if chunk.get("error") is not None:
-                            raise ValueError("Local model reported a stream error")
+                        delta, finished = _stream_delta(chunk)
                         observed_model = _completion_model(chunk, selected_model) or observed_model
-                        choices = chunk.get("choices") or []
-                        delta = (
-                            choices[0].get("delta")
-                            if choices and isinstance(choices[0], dict)
-                            else {}
-                        )
                         thought = reasoning_delta(delta)
-                        text = delta.get("content") if isinstance(delta, dict) else None
-                        if thought or (isinstance(text, str) and text):
+                        text = delta.get("content")
+                        tool_progress = _append_tool_deltas(calls, delta)
+                        if tool_progress or thought or (isinstance(text, str) and text):
                             data_deadline.reschedule(
-                                asyncio.get_running_loop().time() + self.model_timeout
+                                min(hard_stop, loop.time() + self.model_timeout)
                             )
                         await reasoning.add(thought)
                         if isinstance(text, str) and text:
@@ -788,27 +821,12 @@ class PuppyInferenceRelay:
                                     "text": text,
                                 })
                             )
-                        for call in (
-                            (delta.get("tool_calls") or [])
-                            if isinstance(delta, dict)
-                            else []
-                        ):
-                            if not isinstance(call, dict):
-                                continue
-                            index = int(call.get("index") or 0)
-                            target = calls.setdefault(
-                                index, {"id": "", "name": "", "args": ""}
-                            )
-                            target["id"] = target["id"] or str(call.get("id") or "")
-                            function = call.get("function") or {}
-                            if call.get("id") or function.get("name") or function.get("arguments"):
-                                data_deadline.reschedule(
-                                    asyncio.get_running_loop().time() + self.model_timeout
-                                )
-                            target["name"] = target["name"] or str(
-                                function.get("name") or ""
-                            )
-                            target["args"] += str(function.get("arguments") or "")
+                        if finished:
+                            break
+                    else:
+                        # A bare EOF after a delta is a broken stream. Never let
+                        # partial text or tool arguments become a saved result.
+                        raise ValueError("Local model stream ended without a terminal")
             function_calls = _completed_tool_calls(calls)
             if not _valid_tool_selection(payload, function_calls):
                 await websocket.send(json.dumps({

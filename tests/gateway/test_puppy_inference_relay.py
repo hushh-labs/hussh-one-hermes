@@ -908,3 +908,66 @@ def test_ambiguous_formats_preserve_the_denial_and_no_unadvertised_call_is_accep
         assert relay_mod._valid_tool_selection(body, [{"name": "lookup"}]) is (mode != "none")
     assert not relay_mod._valid_tool_selection({}, [{"name": "lookup"}])
     assert not relay_mod._valid_tool_selection({"tool_choice": "required"}, [])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["content", "reasoning_content", "tool_calls"])
+async def test_ongoing_progress_cannot_keep_a_lost_turn_alive(monkeypatch, kind):
+    """A dropped cancellation must not leave the local engine decoding forever."""
+    from hermes_cli.hussh_one_routing.local_runtime import LocalInferenceAdmission
+
+    closed = []
+    started = asyncio.Event()
+
+    class Lease:
+        def release(self):
+            closed.append("permit")
+
+    class Stream(_Stream):
+        async def aiter_lines(self):
+            value = [{"index": 0, "function": {"arguments": "x"}}] if kind == "tool_calls" else "x"
+            line = "data: " + json_module.dumps({"choices": [{"delta": {kind: value}}]})
+            started.set()
+            while True:
+                yield line
+                await asyncio.sleep(0)
+
+        async def __aexit__(self, *exc):
+            closed.append("response")
+
+    class Client(_Client):
+        def stream(self, *args, **kwargs):
+            return Stream([])
+
+        async def __aexit__(self, *exc):
+            closed.append("client")
+
+    monkeypatch.setattr(relay_mod, "_REQUEST_DEADLINE_SECONDS", 0.25)
+    monkeypatch.setattr(LocalInferenceAdmission, "acquire", lambda *a, **k: Lease())
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", Client)
+    socket = _Socket()
+    await asyncio.wait_for(_relay()._infer({"requestId": "orphan"}, socket), timeout=2)
+    assert started.is_set()
+    assert closed == ["response", "client", "permit"]
+    assert [f for f in socket.frames if f["type"] != "inference.delta"] == [
+        {"type": "inference.error", "requestId": "orphan", "code": "PUPPY_TIMEOUT"}
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("terminal", [None, "stop", "length"])
+async def test_interrupted_model_text_needs_a_real_terminal(monkeypatch, terminal):
+    lines = ['data: {"choices":[{"delta":{"content":"partial"}}]}']
+    if terminal:
+        lines += [
+            "data: " + json_module.dumps({"choices": [{"delta": {}, "finish_reason": terminal}]}),
+            'data: {"choices":[{"delta":{"content":"late"}}]}',
+        ]
+    monkeypatch.setattr(_Client, "lines", lines)
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    socket = _Socket()
+    await _relay()._infer({"requestId": "end"}, socket)
+    assert [frame.get("text") for frame in socket.frames if frame.get("text")] == ["partial"]
+    assert [frame["type"] for frame in socket.frames[1:]] == (
+        ["inference.result", "inference.done"] if terminal == "stop" else ["inference.error"]
+    )
