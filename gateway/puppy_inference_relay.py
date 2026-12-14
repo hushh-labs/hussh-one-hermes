@@ -47,6 +47,9 @@ _DEFAULT_MODEL_TIMEOUT = 60.0
 _FIRST_MODEL_DATA_TIMEOUT_SECONDS = 90.0
 # Match the private pod's absolute request bound even if its stop frame is lost.
 _REQUEST_DEADLINE_SECONDS = 120.0
+_MLX_DRAIN_SECONDS = 1.5
+_STUDIO_IDLE_SECONDS = 300
+_STUDIO_RECOVERY_SECONDS = 60
 _DEFAULT_HEARTBEAT_SECONDS = 30.0
 _MAX_MODEL_ID_LENGTH = 120
 _MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]*$")
@@ -366,6 +369,72 @@ def _completed_tool_calls(calls: dict[int, dict[str, Any]]) -> list[dict[str, An
     return function_calls
 
 
+@contextlib.asynccontextmanager
+async def _prediction_lines(request, started, *, mlx, lease, deadline):
+    """Detach output on Stop. Let MLX finish a short in-flight callback before closing."""
+    async def lines():
+        async with request as response:
+            response.raise_for_status()
+            logger.info(
+                "puppy_inference.model_headers elapsed_ms=%s status=%s",
+                round((time.monotonic() - started) * 1000), getattr(response, "status_code", "unknown"),
+            )
+            async for line in response.aiter_lines():
+                yield line
+
+    if not mlx:
+        async with contextlib.aclosing(lines()) as stream:
+            yield stream
+        return
+
+    # A cancelled HTTP read closes the socket immediately. One producer owns
+    # the connection through teardown. It never owns the pod socket or tools.
+    queue: asyncio.Queue[str | None] = asyncio.Queue(maxsize=1)
+    draining = False
+
+    async def pump():
+        if draining:
+            return
+        try:
+            async with contextlib.aclosing(lines()) as stream:
+                async for line in stream:
+                    if not draining:
+                        await queue.put(line)
+                    if line.startswith("data:") and line[5:].strip() == "[DONE]":
+                        break
+        except httpx.TransportError:
+            lease.back_off(_STUDIO_RECOVERY_SECONDS)
+            raise
+        finally:
+            if not draining:
+                await queue.put(None)
+
+    async def read():
+        while (item := await queue.get()) is not None:
+            yield item
+        await worker
+
+    worker = asyncio.create_task(pump())
+    try:
+        async with contextlib.aclosing(read()) as stream:
+            yield stream
+    finally:
+        draining = True
+        if not queue.empty():
+            queue.get_nowait()  # Unblock a producer under backpressure.
+        remaining = min(_MLX_DRAIN_SECONDS, deadline - asyncio.get_running_loop().time())
+        try:
+            # A live consumer receives worker errors through read(). On Stop,
+            # a transport failure during cleanup must not replace cancellation.
+            await asyncio.wait_for(asyncio.gather(worker, return_exceptions=True), max(0, remaining))
+        except asyncio.CancelledError:
+            lease.back_off(_STUDIO_RECOVERY_SECONDS)
+            raise
+        except TimeoutError:
+            lease.back_off(_STUDIO_RECOVERY_SECONDS)
+            logger.warning("puppy_inference.model_drain_expired")
+
+
 class PuppyInferenceRelay:
     def __init__(
         self,
@@ -570,6 +639,9 @@ class PuppyInferenceRelay:
             "messages": _messages(request),
             "stream": True,
         }
+        if self._formats.get(payload["model"]) in {"mlx", "gguf"}:
+            # Applies to LM Studio JIT loads. Never issue a warmup generation.
+            payload["ttl"] = _STUDIO_IDLE_SECONDS
         tools = _tools(request)
         allowed = [
             str(name)
@@ -696,6 +768,37 @@ class PuppyInferenceRelay:
             return None
         return selected_model, payload
 
+    async def _admit(self, selected_model: str):
+        from hermes_cli.hussh_one_routing.local_runtime import (
+            LocalInferenceAdmission,
+            LocalModelOverloaded,
+            normalize_front_url,
+        )
+
+        admission_key = f"{normalize_front_url(self.model_url)}|{selected_model}"
+        # The relay is already a single async consumer, but the shared
+        # process-wide permit also accounts for Hermes chat/cron calls.
+        # Never wait behind an interactive request long enough to make the
+        # hub believe this device disappeared.
+        acquire = asyncio.create_task(asyncio.to_thread(
+            LocalInferenceAdmission.acquire,
+            admission_key,
+            wait=min(0.25, max(0.0, self.model_timeout / 10.0)),
+            priority="interactive",
+        ))
+        try:
+            return await asyncio.shield(acquire)
+        except asyncio.CancelledError:
+            # Cancelling an asyncio.to_thread waiter does not stop its
+            # thread. Release a permit it may acquire after cancellation.
+            try:
+                orphaned_lease = await acquire
+            except LocalModelOverloaded:
+                raise asyncio.CancelledError from None
+            else:
+                orphaned_lease.release()
+            raise
+
     async def _infer(self, request: dict[str, Any], websocket: Any) -> None:
         request_id = str(request.get("requestId") or "")
         if not request_id:
@@ -710,6 +813,7 @@ class PuppyInferenceRelay:
         if prepared is None:
             return
         selected_model, payload = prepared
+        model_format = self._formats.get(selected_model)
         headers = (
             {"Authorization": f"Bearer {self.model_api_key}"}
             if self.model_api_key
@@ -721,37 +825,10 @@ class PuppyInferenceRelay:
         data_deadline: asyncio.Timeout | None = None
         # Display-only reasoning, forwarded only when the model streams some.
         reasoning = ReasoningForwarder(websocket.send, request_id)
+        from hermes_cli.hussh_one_routing.local_runtime import LocalModelOverloaded
+
         try:
-            from hermes_cli.hussh_one_routing.local_runtime import (
-                LocalInferenceAdmission,
-                LocalModelOverloaded,
-                normalize_front_url,
-            )
-
-            admission_key = f"{normalize_front_url(self.model_url)}|{selected_model}"
-
-            # The relay is already a single async consumer, but the shared
-            # process-wide permit also accounts for Hermes chat/cron calls.
-            # Never wait behind an interactive request long enough to make the
-            # hub believe this device disappeared.
-            acquire = asyncio.create_task(asyncio.to_thread(
-                LocalInferenceAdmission.acquire,
-                admission_key,
-                wait=min(0.25, max(0.0, self.model_timeout / 10.0)),
-                priority="interactive",
-            ))
-            try:
-                lease = await asyncio.shield(acquire)
-            except asyncio.CancelledError:
-                # Cancelling an asyncio.to_thread waiter does not stop its
-                # thread. Release a permit it may acquire after cancellation.
-                try:
-                    orphaned_lease = await acquire
-                except Exception:
-                    pass
-                else:
-                    orphaned_lease.release()
-                raise
+            lease = await self._admit(selected_model)
         except LocalModelOverloaded:
             await websocket.send(
                 json.dumps({
@@ -770,20 +847,12 @@ class PuppyInferenceRelay:
             async with httpx.AsyncClient(timeout=timeout, trust_env=False) as client:
                 async with (
                     asyncio.timeout_at(first_data_deadline) as data_deadline,
-                    client.stream(
-                        "POST",
-                        f"{self.model_url}/chat/completions",
-                        json=payload,
-                        headers=headers,
-                    ) as response,
+                    _prediction_lines(
+                        client.stream("POST", f"{self.model_url}/chat/completions", json=payload, headers=headers),
+                        started, mlx=model_format == "mlx", lease=lease, deadline=hard_stop,
+                    ) as lines,
                 ):
-                    response.raise_for_status()
-                    logger.info(
-                        "puppy_inference.model_headers elapsed_ms=%s status=%s",
-                        round((time.monotonic() - started) * 1000),
-                        getattr(response, "status_code", "unknown"),
-                    )
-                    async for line in response.aiter_lines():
+                    async for line in lines:
                         if loop.time() >= data_deadline.when():
                             raise httpx.ReadTimeout("Local inference exceeded its data deadline")
                         if not line.startswith("data:"):
@@ -826,6 +895,8 @@ class PuppyInferenceRelay:
                     else:
                         # A bare EOF after a delta is a broken stream. Never let
                         # partial text or tool arguments become a saved result.
+                        if model_format == "mlx":
+                            lease.back_off(_STUDIO_RECOVERY_SECONDS)
                         raise ValueError("Local model stream ended without a terminal")
             function_calls = _completed_tool_calls(calls)
             if not _valid_tool_selection(payload, function_calls):

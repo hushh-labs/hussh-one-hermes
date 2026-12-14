@@ -363,6 +363,10 @@ class AdmissionLease:
         self._process_permit = None
         self._lock = threading.Lock()
 
+    def back_off(self, seconds: float) -> None:
+        if self._process_permit is not None:
+            self._process_permit.cooldown = seconds
+
     def release(self) -> None:
         with self._lock:
             if self._released:

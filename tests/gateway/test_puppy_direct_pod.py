@@ -803,6 +803,7 @@ async def test_profile_relay_is_single_instance_and_releases_transport_and_lock_
             assert len(relays) == count
             assert relays[-1].identity.profile_home == home.resolve()
             assert relays[-1]._waiting_activation is True
+            assert relays[-1]._keep_model_loaded is False
             assert relays[-1].model_options["model"] == "local/fixture"
             assert lock.exists()
         finally:

@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import os
 import logging
+import sqlite3
 import subprocess
 import sys
 import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Optional
+from urllib.parse import urlparse
 
 import psutil
 
@@ -19,8 +21,18 @@ from agent.local_recovery import _connect
 logger = logging.getLogger(__name__)
 
 
-def _queue_connection():
-    conn = _connect()
+def _queue_connection(studio=False):
+    if studio:
+        # Only permits and the worker cooldown are shared between profiles.
+        # Attempt logs, prompts and results stay under the owning profile.
+        from hermes_constants import get_default_hermes_root
+        root = get_default_hermes_root()
+        root.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(root / "lm-studio-admission.db", timeout=0.25)
+        conn.row_factory = sqlite3.Row
+        conn.execute("CREATE TABLE IF NOT EXISTS cooldown (id INTEGER PRIMARY KEY, until REAL)")
+    else:
+        conn = _connect()
     conn.execute("CREATE TABLE IF NOT EXISTS inference_limits (key TEXT PRIMARY KEY, capacity INTEGER NOT NULL)")
     conn.execute("""CREATE TABLE IF NOT EXISTS inference_queue (
         ticket TEXT PRIMARY KEY, key TEXT NOT NULL, pid INTEGER NOT NULL,
@@ -43,9 +55,11 @@ def _dead(pid: int, birth: float) -> bool:
 class ProcessPermit:
     ticket: str
     _awake_process: subprocess.Popen | None = field(default=None, repr=False)
+    studio: bool = False
+    cooldown: float = 0
 
     def prevent_idle_sleep(self) -> None:
-        if sys.platform != "darwin" or self._awake_process is not None:
+        if self.studio or sys.platform != "darwin" or self._awake_process is not None:
             return
         from hermes_cli.config import load_config_readonly
         if load_config_readonly().get("agent", {}).get("local_keep_awake", True) is False:
@@ -60,9 +74,11 @@ class ProcessPermit:
         logger.info("local_inference_idle_sleep_prevention active=true")
 
     def release(self) -> None:
-        conn = _queue_connection()
+        conn = _queue_connection(self.studio)
         try:
             with conn:
+                if self.studio and self.cooldown:
+                    conn.execute("INSERT OR REPLACE INTO cooldown VALUES (1, ?)", (time.time() + self.cooldown,))
                 conn.execute("DELETE FROM inference_queue WHERE ticket=?", (self.ticket,))
         finally:
             conn.close()
@@ -90,14 +106,21 @@ def acquire_process_permit(
 
     ``capacity=None`` is the normal local-runtime path.  It records an active
     ticket for diagnostics and crash recovery, but grants immediately so the
-    provider (LM Studio, Ollama, or another loopback server) controls its own
-    parallelism.  A positive capacity remains available only for an explicit
+    provider controls its own parallelism. The LM Studio listener on port
+    1234 shares one slot across all Hermes profiles.  A positive capacity remains available only for an explicit
     caller policy.  Existing rows created by the old single-flight default are
     migrated to ``0`` (the durable unlimited sentinel) when an unbounded caller
     arrives, so a stale database row cannot keep blocking every future turn.
     """
+    # The standard LM Studio listener shares one engine across inventory
+    # entries, localhost aliases, CLI, scheduler and Puppy relay profiles.
+    front = urlparse(key.partition("|")[0]) if "|" in key else None
+    studio = bool(front and front.hostname in {"127.0.0.1", "localhost", "::1"}
+                  and front.port == 1234 and front.scheme in {"http", "https"})
+    if studio:
+        key, capacity = "lm-studio:1234", 1
     ticket = uuid.uuid4().hex
-    permit = ProcessPermit(ticket)
+    permit = ProcessPermit(ticket, studio=studio)
     deadline = time.monotonic() + max(0.0, wait)
     requested_capacity = None
     if capacity is not None:
@@ -107,9 +130,11 @@ def acquire_process_permit(
             requested_capacity = None
         if requested_capacity is not None and requested_capacity <= 0:
             requested_capacity = None
-    conn = _queue_connection()
+    conn = _queue_connection(studio)
     try:
         with conn:
+            if studio and conn.execute("SELECT 1 FROM cooldown WHERE until > ?", (time.time(),)).fetchone():
+                raise TimeoutError("LM Studio is recovering")
             conn.execute(
                 "INSERT OR IGNORE INTO inference_limits VALUES (?, ?)",
                 (key, requested_capacity if requested_capacity is not None else 0),
@@ -179,6 +204,8 @@ def acquire_process_permit(
                     limit <= 0
                     or (active < limit and first is not None and first[0] == ticket)
                 )
+                if studio and conn.execute("SELECT 1 FROM cooldown WHERE until > ?", (time.time(),)).fetchone():
+                    raise TimeoutError("LM Studio is recovering")
                 if granted:
                     conn.execute("UPDATE inference_queue SET active=1 WHERE ticket=?", (ticket,))
                 conn.commit()

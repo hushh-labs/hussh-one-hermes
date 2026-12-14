@@ -85,7 +85,7 @@ async def run_profile_direct_relay(
         await PuppyDirectPodRelay(
             identity, wait_for_activation=wait_for_activation, presence=presence,
             keep_model_loaded=(state.environment in {"dev", "development"}
-                               and (not isinstance(puppy, dict) or puppy.get("keep_model_loaded", True) is True)),
+                               and isinstance(puppy, dict) and puppy.get("keep_model_loaded") is True),
             unsupported_capabilities=(
                 puppy.get("unsupported_capabilities") if isinstance(puppy, dict) else None
             ),
