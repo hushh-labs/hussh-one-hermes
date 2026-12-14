@@ -358,7 +358,7 @@ def _json_response(response: Any) -> dict[str, Any]:
                 "Open Trusted Devices in the Hussh app and enable Puppy for this computer, then retry."
             )
         if (
-            response.status_code in {429, 503}
+            response.status_code in {429, 500, 502, 503, 504}
             or response.status_code == 409 and code in {
                 "POD_DIRECT_NOT_READY", "POD_IDENTITY_NOT_DURABLE", "POD_ENDPOINT_UNAVAILABLE",
                 "POD_BINDING_CHANGED", "POD_ENDPOINT_CHANGED", "PUPPY_REQUIRES_BYOC_POD",
@@ -858,8 +858,8 @@ class PuppyDirectPodRelay:
                 epoch=int(session["epoch"]),
             )
             sender = _SealedSender(socket, envelope)
-            await sender.send(json.dumps(await model.model_catalog()))
-            heartbeat = asyncio.create_task(model._heartbeat(sender))
+            await model.publish_catalog(sender)
+            heartbeat = asyncio.create_task(model._heartbeat(sender, refresh_catalog=True))
             inference: asyncio.Task[None] | None = None
             request_id = ""
             async def poll_model_commands() -> None:
@@ -871,7 +871,7 @@ class PuppyDirectPodRelay:
                             busy=inference is not None and not inference.done(),
                         )
                         if changed:
-                            await sender.send(json.dumps(await model.model_catalog()))
+                            await model.publish_catalog(sender)
                     except asyncio.CancelledError:
                         raise
                     except Exception:
@@ -1010,7 +1010,8 @@ class PuppyDirectPodRelay:
                     self._admitted = None
                     self._waiting_activation = True
                     logger.info("puppy_direct.waiting_for_owner_activation")
-                    await asyncio.sleep(delay)
+                    await asyncio.sleep(delay + random.uniform(0.0, min(1.0, delay / 4)))
+                    delay = min(delay * 2.0, 30.0)
                 except (DirectPodRefused, HusshIdentityError):
                     self._admitted = None
                     logger.warning("puppy_direct.refused")

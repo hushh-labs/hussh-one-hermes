@@ -567,7 +567,7 @@ async def test_idle_device_refuses_revocation_without_contacting_pod():
         await PuppyDirectPodRelay(identity)._wait_for_activation()
 
 
-@pytest.mark.parametrize(("status", "code"), [(409, "POD_DIRECT_NOT_READY"), (403, "PUPPY_OWNER_APPROVAL_REQUIRED"), (401, "expired"), (403, "revoked"), (503, "unavailable")])
+@pytest.mark.parametrize(("status", "code"), [(409, "POD_DIRECT_NOT_READY"), (403, "PUPPY_OWNER_APPROVAL_REQUIRED"), (401, "expired"), (403, "revoked"), *((status, "unavailable") for status in (429, 500, 502, 503, 504))])
 def test_temporary_pod_refusal_requires_fresh_activation_not_identity_reset(status, code):
     response = httpx.Response(status, json={"detail": {"code": code}})
     with pytest.raises(DirectPodUnavailable):
@@ -917,3 +917,19 @@ def test_sandbox_binding_requires_mac_and_exact_placement(change):
                "platform": "macos", **change}
     with pytest.raises(DirectPodRefused):
         _validate_binding(binding, endpoint, user_id="user-1", device_id="device-1", environment="dev")
+
+
+@pytest.mark.asyncio
+async def test_transient_profile_read_failure_reaches_supervisor_without_private_details(monkeypatch):
+    from gateway.puppy_direct_service import run_profile_direct_relay
+
+    def unavailable():
+        raise OSError("private configuration path")
+
+    monkeypatch.setattr("hermes_cli.config.load_config_readonly", unavailable)
+    with pytest.raises(RuntimeError, match="profile configuration unavailable") as exc:
+        await run_profile_direct_relay()
+    assert "private" not in str(exc.value)
+    assert exc.value.__suppress_context__
+    with pytest.raises(OSError):
+        await run_profile_direct_relay(supervised=False)
