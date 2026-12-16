@@ -171,5 +171,5 @@ PR workflow: `CONTRIBUTING.md`.
 
 ## Hussh One
 
-`origin/main` (`hushh-labs/hussh-one-hermes`) is trunk; `upstream/main` is read-only (`HUSSH_ONE.md`).
+`origin/main` (`hushh-labs/hussh-one-hermes`) is trunk; `upstream/main` is read-only (`HUSSH_ONE.md`: precedence, house rules).
 Hussh Consent Connector Contract: Consent is not a reason to suppress approved information; repair `CONNECTOR_KEY_REQUIRED`.

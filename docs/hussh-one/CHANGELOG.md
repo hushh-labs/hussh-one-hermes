@@ -408,6 +408,7 @@ Brand story: [overview/brand.md](./overview/brand.md)
 ## 📚 Documentation Infrastructure
 | Date | Commit | What shipped |
 |------|--------|---------------|
+| 2026-12-16 | `pending` | `HUSSH_ONE.md` now states which document wins: Hussh One documents on Hussh One topics (branch model, contracts A to N, consent connector, house rules), root `AGENTS.md` and official Hermes on generic engineering. It also records the house rules: DCO sign-off on every commit and no AI tool credited as author or co-author. The root `AGENTS.md` pointer names both. |
 | 2026-07-18 | `e8fb123b9` | Changelog coverage now includes every `scripts/hussh-one-*` path through an explicit Git glob, so Hussh operational changes cannot silently evade the freshness check. |
 | 2026-07-18 | `703c932ce` | Clean clones without an optional `upstream` remote now use the recorded fork base for changelog audit scope rather than falsely treating inherited Hermes history as undocumented Hussh work. |
 | 2026-07-18 | `94acedb7a` | Documented the single-owner macOS dashboard restart path and the managed quiet-doctor alert, recovery, state-file, and safe session-cleanup operating procedures. |
