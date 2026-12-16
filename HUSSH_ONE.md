@@ -27,6 +27,14 @@
 
 ---
 
+## Precedence and house rules
+
+Precedence. Root AGENTS.md is canonical and points here. For Hussh One topics (branch model, contracts A to N, the consent connector, the house rules below), this file and the docs it links win over AGENTS.md if they disagree. On generic Hermes engineering, root AGENTS.md and official Hermes win. A conflict is a bug: fix the losing document in the same change.
+
+House rules. All Hussh One commits are signed off for DCO (git commit -s). No commit, PR or trailer credits an AI tool as author or co-author (no Co-Authored-By, no 'Generated with').
+
+---
+
 ## ⚕ SYSTEM SUMMARY & METADATA
 
 ```yaml
