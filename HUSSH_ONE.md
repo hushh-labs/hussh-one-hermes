@@ -47,7 +47,7 @@ environment_variables:
   HERMES_PROFILE:
     type: "string"
     description: "Determines the active configuration and data subdirectory. Keeps memory databases isolated."
-    valid_examples: ["kushal", "msainani"]
+    valid_examples: ["<your-profile>", "<another-profile>"]
 
 configuration_schema_mutations:
   ~/.hermes/config.yaml:
@@ -88,7 +88,7 @@ Group chats the owner opts in are run as **capsules** — isolated, read-only sa
     ```
 *   **Isolation contract (per capsule):** `skip_global_memory: true`, `skip_global_user_profile: true`, `block_outbound_send: true`, `enabled_toolsets: [web, vision]` only. Each capsule gets its OWN memory vault via `memory_dir: capsules/<name>` so social groups never cross-contaminate each other or the owner's main agent.
 *   **Triggering:** capsule groups are exempt from the allowlist friction but still require an explicit mention (`@One`, `@husshOne`, `@hussh-one`) per `whatsapp.mention_patterns` + `require_mention: true`.
-*   **Active capsules (as of writing — confirm live):** `three-musketeers` (`120363405517552679@g.us`) and `one-team` (`120363425605838730@g.us`).
+*   **Active capsules (as of writing - confirm live):** `<your-capsule>` (`<your-chat-group-id>@g.us`).
 
 ---
 
@@ -145,7 +145,7 @@ Any agent updating or modifying this codebase must preserve these three critical
 
 ## 4. BOOTSTRAPPING A NEW DEVELOPER/MACHINE INSTANCE
 
-When setting up a new fork, a fresh agent, or a collaborator machine (`msainani`), follow this exact protocol to keep the abstractions clean and verifiable:
+When setting up a new fork, a fresh agent, or a collaborator machine (`<your-profile>`), follow this exact protocol to keep the abstractions clean and verifiable:
 
 ### Step 1: Remote Syncing
 ```bash
@@ -159,13 +159,13 @@ git switch main
 ### Step 2: Environment Isolation Configuration
 Never commit your personal variables to Git. Write them directly to the local `.env` which is git-ignored:
 ```bash
-# /Users/msainani/Documents/GitHub/hermes-agent/.env
-WHATSAPP_ALLOWED_GROUPS="120363040968035480@g.us"
+# <path-to-your-clone>/.env
+WHATSAPP_ALLOWED_GROUPS="<your-chat-group-id>@g.us"
 ```
 
 Configure the system profile to isolate memory and SQLite states:
 ```bash
-export HERMES_PROFILE="msainani"
+export HERMES_PROFILE="<your-profile>"
 ```
 
 ### Step 3: Global System Preferences
@@ -236,7 +236,7 @@ extension.
 # Standalone (idempotent, re-runnable):
 scripts/hussh-one-copilot-setup.sh --start
 
-# Or as part of bootstrap:
+# Or as part of bootstrap (off unless you ask for it):
 scripts/hussh-one-bootstrap.sh --copilot --start
 ```
 
@@ -268,8 +268,10 @@ returns `503 Retry-After`, never `502`. The reaper watchdog (`ensure_litellm_pro
 in `reap_stale_processes.py`, every 30 min) remains a slower fallback; both
 services are protected from being killed or reniced. The model URLs live in VS
 Code's `chatLanguageModels.json` under the **"Hussh One Vertex ADC"** endpoint;
-the master key is generated once and stored only in the chmod-700 launcher. After
-setup, run **Developer: Reload Window** in VS Code and pick a Vertex model.
+the local key is generated once and stored in `~/.hermes/litellm-master-key` and
+that endpoint file, both readable only by you. Every request needs the key, and
+the shim answers only local editor and command-line clients. After setup, run
+**Developer: Reload Window** in VS Code and pick a Vertex model.
 
 The doctor reports BYOK health (`check_copilot_byok`): asset presence + a live
 probe that the shim returns `401` on no-auth and `200` on `/healthz`. Full
@@ -298,17 +300,17 @@ and (c) a read-only toolset.
 ```yaml
 whatsapp:
   capsules:
-    "120363405517552679@g.us":          # Three Musketeers JID
-      name: "three-musketeers"
-      memory_dir: "capsules/three-musketeers"   # under HERMES_HOME; isolated MEMORY.md/USER.md
+    "<your-chat-group-id>@g.us":          # the group's JID
+      name: "<your-capsule>"
+      memory_dir: "capsules/<your-capsule>"   # under HERMES_HOME; isolated MEMORY.md/USER.md
       skip_global_memory: true                   # do NOT load owner's MEMORY.md/USER.md
       skip_global_user_profile: true
       enabled_toolsets: ["web", "vision"]        # READ-only / public-info tools only
       disabled_toolsets: ["terminal","file","delegation","cronjob","skills","session_search","kanban","spotify","homeassistant"]
       block_outbound_send: true                  # may only reply in THIS chat; never send_message elsewhere
       system_prompt: >
-        You are operating inside the Three Musketeers social group capsule.
-        You have NO access to Kushal's personal data, phone numbers, work/Hushh
+        You are operating inside the <your-capsule> social group capsule.
+        You have NO access to the owner's personal data, phone numbers, work/Hushh
         details, file contents, credentials, or any global memory. You may read
         public web info. You may NOT send messages to other chats, delete or
         modify files, run shell commands, or query consent/MCP data. Only answer

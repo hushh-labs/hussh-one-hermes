@@ -244,14 +244,13 @@ def test_consent_repair_is_explicit_atomic_and_never_leaks_the_token():
     assert 'log "$token"' not in text
 
 
-def test_bootstrap_auto_provisions_companions_only_when_prerequisites_exist():
+def test_bootstrap_keeps_copilot_opt_in_and_checks_companion_prerequisites():
     text = (ROOT / "scripts/hussh-one-bootstrap.sh").read_text(encoding="utf-8")
 
-    assert 'SETUP_COPILOT="${HUSSH_ONE_SETUP_COPILOT:-auto}"' in text
     assert 'SETUP_OPEN_WEBUI="${HUSSH_ONE_SETUP_OPEN_WEBUI:-auto}"' in text
     assert "No supported VS Code user profile found" in text
     assert "Vertex ADC and an active GCP project are required" in text
-    assert "--allow-unauthenticated-loopback" in text
+    assert "--allow-unauthenticated-loopback" not in text
     assert "setup_open_webui" in text
     assert "install_managed_doctor" in text
     assert "hussh_one_doctor_install.py" in text
@@ -286,6 +285,7 @@ def test_bootstrap_skips_copilot_without_adc_but_keeps_setup_nonfatal(tmp_path):
         "--manager",
         "screen",
         "--dry-run",
+        "--copilot",
         env={
             "HOME": str(home),
             "HERMES_HOME": str(home / ".hermes"),
@@ -296,6 +296,42 @@ def test_bootstrap_skips_copilot_without_adc_but_keeps_setup_nonfatal(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "Copilot BYOK skipped: Vertex ADC and an active GCP project are required" in result.stderr
     assert "Setting up Open WebUI companion service" in result.stdout
+
+
+@pytest.mark.parametrize("flags", [(), ("--maintainer",), ("--copilot", "--no-copilot")])
+def test_bootstrap_does_not_touch_copilot_unless_asked(tmp_path, flags):
+    home = tmp_path / "home"
+    (home / "Library/Application Support/Code/User").mkdir(parents=True)
+
+    output = run_script(
+        "bash", "scripts/hussh-one-bootstrap.sh", "--skip-install", "--skip-build",
+        "--manager", "screen", "--dry-run", *flags,
+        env={"HOME": str(home), "HERMES_HOME": str(home / ".hermes"), "HUSSH_ONE_SETUP_COPILOT": "1"},
+    )
+
+    assert output.returncode == 0, output.stderr
+    assert "Copilot BYOK" not in output.stdout + output.stderr
+
+
+def test_copilot_setup_reuses_the_key_of_an_earlier_install(tmp_path):
+    hermes_home = tmp_path / "hermes"
+    (hermes_home / "scripts").mkdir(parents=True)
+    litellm = hermes_home / "litellm-venv/bin/litellm"
+    litellm.parent.mkdir(parents=True)
+    litellm.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    litellm.chmod(0o755)
+    launcher = hermes_home / "scripts/start_litellm_proxy.sh"
+    launcher.write_text('export LITELLM_MASTER_KEY="earlier-install-key"\n', encoding="utf-8")
+
+    for _ in range(2):
+        result = run_script(
+            "bash", "scripts/hussh-one-copilot-setup.sh", "--project", "test-project", "--no-vscode",
+            env={"HOME": str(tmp_path / "home"), "HERMES_HOME": str(hermes_home)},
+        )
+        assert result.returncode == 0, result.stderr
+        assert (hermes_home / "litellm-master-key").read_text().strip() == "earlier-install-key"
+
+    assert "earlier-install-key" not in launcher.read_text()
 
 
 def test_open_webui_setup_stays_on_the_selected_hermes_runtime_and_brand():
@@ -406,6 +442,13 @@ def test_copilot_setup_writes_a_loopback_vertex_endpoint_to_a_temp_editor_profil
     assert "${input:" not in endpoint["apiKey"]
     assert {model["url"] for model in endpoint["models"]} == {"http://127.0.0.1:8644/v1"}
 
+    key_file = hermes_home / "litellm-master-key"
+    key = key_file.read_text().strip()
+    assert key == endpoint["apiKey"]
+    assert {model["requestHeaders"]["Authorization"] for model in endpoint["models"]} == {f"Bearer {key}"}
+    for private in (key_file, editor / "chatLanguageModels.json"):
+        assert private.stat().st_mode & 0o777 == 0o600
+
     proxy_launcher = (hermes_home / "scripts/start_litellm_proxy.sh").read_text()
     shim_launcher = (hermes_home / "scripts/start_litellm_shim.sh").read_text()
     model_config_helper = hermes_home / "scripts/vscode_model_config.py"
@@ -413,6 +456,8 @@ def test_copilot_setup_writes_a_loopback_vertex_endpoint_to_a_temp_editor_profil
     assert "sync_lmstudio_file" in model_config_helper.read_text()
     assert f"export HERMES_HOME={hermes_home}" in proxy_launcher
     assert f"export HERMES_HOME={hermes_home}" in shim_launcher
+    assert key not in proxy_launcher + shim_launcher
+    assert 'HUSSH_SHIM_ALLOW_LOOPBACK_ANONYMOUS="0"' in shim_launcher
     assert "$HOME/.hermes" not in proxy_launcher
     assert "$HOME/.hermes" not in shim_launcher
 
@@ -735,7 +780,7 @@ def test_doctor_checks_clone_health_surfaces():
     assert "OPEN_WEBUI_URL" in text
     assert "check_open_webui_health" in text
     assert "read_open_webui_setting" in text
-    assert "loopback compatibility mode accepts missing or blank-bearer" in text
+    assert "accepts local requests without its key" in text
 
 
 def test_installers_clone_canonical_hussh_one_repository():

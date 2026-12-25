@@ -60,7 +60,7 @@ Keep secrets in `$HERMES_HOME/.env` or your shell. `.env.example` only documents
 ## VS Code Copilot BYOK (optional, recommended for coding machines)
 
 One command wires official VS Code Copilot Chat to Vertex via ADC — no Google
-or Vertex API key is required:
+or Vertex API key is required. Bootstrap leaves it off unless you add `--copilot`:
 
 ```bash
 scripts/hussh-one-copilot-setup.sh --start          # + --launchd on macOS for KeepAlive

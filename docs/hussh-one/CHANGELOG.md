@@ -14,6 +14,22 @@ machine-checkable). Use this page when you need to answer *"when did we add X, a
 
 ---
 
+## 🧩 VS Code Copilot BYOK - setup defaults
+
+### 2026-12-25 - Opt-in setup and a required local key
+
+Commit: `pending`
+
+Bootstrap sets up Copilot BYOK only with `--copilot`. The local endpoint needs
+its generated key by default and answers only local editor and command-line
+clients. The key has its own owner-only file, and VS Code sends it through the
+`requestHeaders` field. If you set this up earlier, re-run
+`scripts/hussh-one-copilot-setup.sh --start` (add `--launchd` on macOS) and
+reload VS Code. The usage report reads its billing project from
+`HUSSH_ONE_BILLING_*` settings.
+
+---
+
 ## 🐶 Puppy One — on-device edge compute
 
 ### 2026-12-24: Safer setup for people outside Hussh

@@ -86,6 +86,7 @@ if [[ -x "scripts/run_tests.sh" ]]; then
     tests/scripts/test_hussh_one_legacy_heartbeat.py \
     tests/scripts/test_hussh_one_updater_execution.py \
     tests/scripts/copilot_byok/test_litellm_auth_shim_gemini_schema.py \
+    tests/scripts/copilot_byok/test_litellm_auth_shim_access.py \
     -- -q
 else
   if [[ -x ".venv/bin/pytest" ]]; then
@@ -116,6 +117,7 @@ else
     tests/scripts/test_hussh_one_legacy_heartbeat.py \
     tests/scripts/test_hussh_one_updater_execution.py \
     tests/scripts/copilot_byok/test_litellm_auth_shim_gemini_schema.py \
+    tests/scripts/copilot_byok/test_litellm_auth_shim_access.py \
     -q
 fi
 

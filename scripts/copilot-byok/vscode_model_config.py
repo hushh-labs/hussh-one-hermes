@@ -447,7 +447,9 @@ def _vertex_block(shim_port: str, master_key: str) -> dict[str, Any]:
             {
                 "url": url,
                 "apiKey": master_key,
-                "headers": {"Authorization": f"Bearer {master_key}"},
+                # VS Code reads ``requestHeaders`` (it ignores ``headers``), and
+                # sends it even when its stored provider key comes back blank.
+                "requestHeaders": {"Authorization": f"Bearer {master_key}"},
                 "toolCalling": True,
                 "vision": True,
                 "thinking": True,
@@ -458,7 +460,6 @@ def _vertex_block(shim_port: str, master_key: str) -> dict[str, Any]:
         "name": "Hussh One Vertex ADC",
         "vendor": "customendpoint",
         "apiKey": master_key,
-        "headers": {"Authorization": f"Bearer {master_key}"},
         "apiType": "chat-completions",
         "models": vertex_models,
     }
@@ -476,7 +477,15 @@ def update_file(target: Path, *, shim_port: str, master_key: str) -> None:
         vertex_block=_vertex_block(shim_port, master_key),
     )
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+    # The file carries the local key, so only its owner may read it.
+    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        descriptor = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(merged, indent=2) + "\n")
+        os.replace(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
     print(f"  wrote {target}")
 
 
