@@ -184,8 +184,12 @@ client identifier and differ only in their two bases:
 | `uat` (default) | `https://uat.one.hushh.ai` | `https://api.uat.hushh.ai` |
 | `production` | `https://one.hushh.ai` | `https://api.hushh.ai` |
 
-Trusted-device admission on either host is the backend feature flag plus its
-explicit allowlist.
+Any signed-in account can link a device wherever the server's trusted-device
+feature is on. There is no per-account allowlist. The person must have a
+verified email and phone, and must approve the device in the browser.
+`/hussh-one status` shows which environment this profile is connected to. To
+move to another one, run `/hussh-one disconnect confirm`, which also removes
+this Mac's local vault copy, then `/hussh-one connect <environment>`.
 
 The environment is chosen once, when the browser approval starts, and the
 choice travels with that approval: the code exchange is posted to the same API
@@ -239,7 +243,7 @@ recovery wrappers.
 Prerequisites:
 
 - macOS with Keychain available;
-- a Hussh One UAT account allowed to register a trusted device;
+- a Hussh One account in the environment you are connecting to;
 - the existing Hussh vault passphrase;
 - a clone of the Hussh One product trunk, `origin/main`.
 
@@ -430,4 +434,4 @@ one repairs itself without touching the others.
 
 ## Status
 
-🧪 UAT-only, feature-flagged, allowlisted, macOS MVP.
+🧪 macOS MVP, behind a server feature flag, with no per-account allowlist. UAT is the default environment.

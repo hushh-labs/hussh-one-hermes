@@ -454,7 +454,7 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
         assert "mars" in result
         assert '"uat"' in result
         assert '"production"' in result
-        assert "/hussh-one connect [uat|production]" in result
+        assert "/hussh-one connect [production|uat|dev]" in result
 
     def test_help_documents_the_environment_argument(
         self, monkeypatch: pytest.MonkeyPatch
@@ -463,8 +463,102 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
 
         help_text = server._hussh_one_setup_output("help")
 
-        assert "/hussh-one connect [uat|production]" in help_text
+        assert "/hussh-one connect [production|uat|dev]" in help_text
         assert "hussh_one.environment" in help_text
+
+
+class _FakeLinkedBridge(_FakeConnectBridge):
+    """A profile already linked to one environment."""
+
+    def __init__(self, environment: str, *, account_email: str | None = "owner@example.test") -> None:
+        super().__init__()
+        self.environment = environment
+        self.account_email = account_email
+
+    def identity_status(self) -> dict:
+        return {
+            "connected": True,
+            "account_email": self.account_email,
+            "environment": self.environment,
+            "onboarding_status": "idle",
+        }
+
+    def session_health(self) -> dict:
+        return {"session": "ok", "remedy": "", "reconnect_required": False}
+
+    def vault_preflight(self) -> dict:
+        return {"vault_exists": True}
+
+
+class TestALinkedProfileNamesItsEnvironment:
+    def _run(self, monkeypatch: pytest.MonkeyPatch, bridge, command: str, config: dict | None = None) -> str:
+        from hermes_cli import config as config_module
+        from tui_gateway import server
+
+        monkeypatch.setattr(server, "_hussh_one_bridge", lambda: bridge)
+        monkeypatch.setattr(config_module, "load_config_readonly", lambda: config or {})
+        return server._hussh_one_setup_output(command)
+
+    @pytest.mark.parametrize("environment", ["production", "uat", "dev"])
+    def test_status_shows_the_connected_target(self, monkeypatch, environment: str) -> None:
+        result = self._run(monkeypatch, _FakeLinkedBridge(environment), "status")
+
+        assert f"connected to: {environment}\n" in result
+
+    def test_status_names_no_target_when_nothing_is_linked(self, monkeypatch) -> None:
+        # identity_status() reports the "uat" default even with no identity.
+        bridge = _FakeConnectBridge()
+        bridge.identity_status = lambda: {
+            "connected": False, "account_email": None, "environment": "uat", "onboarding_status": "idle",
+        }
+
+        assert "connected to:" not in self._run(monkeypatch, bridge, "status")
+
+    @pytest.mark.parametrize("account_email", ["owner@example.test", None])
+    def test_connect_to_another_target_says_so_and_how_to_move(self, monkeypatch, account_email) -> None:
+        bridge = _FakeLinkedBridge("uat", account_email=account_email)
+
+        result = self._run(monkeypatch, bridge, "connect prod")
+
+        assert bridge.calls == []
+        assert "already linked to Hussh One uat, not production" in result
+        assert "/hussh-one disconnect confirm" in result
+        assert "removes its local vault copy" in result
+        assert "/hussh-one connect production" in result
+
+    @pytest.mark.parametrize("command", ["connect", "connect uat", ""])
+    def test_same_target_and_bare_connect_are_unchanged(self, monkeypatch, command: str) -> None:
+        bridge = _FakeLinkedBridge("uat")
+
+        result = self._run(monkeypatch, bridge, command)
+
+        assert bridge.calls == []
+        assert result.startswith("Hussh One is connected as owner@example.test.")
+
+    def test_status_says_how_to_choose_a_local_model_for_puppy(self, monkeypatch) -> None:
+        config = {
+            "model": {"default": "cloud-model", "provider": "gemini"},
+            "hussh_one": {"puppy": {"auto_start": True}},
+        }
+
+        result = self._run(monkeypatch, _FakeLinkedBridge("production"), "status", config)
+
+        assert "Puppy: " in result
+        assert ".venv/bin/hermes model" in result
+
+    def test_status_says_where_to_enable_puppy(self, monkeypatch) -> None:
+        config = {
+            "model": {"default": "local-model", "base_url": "http://127.0.0.1:1234/v1"},
+            "hussh_one": {"puppy": {"auto_start": True}},
+        }
+
+        result = self._run(monkeypatch, _FakeLinkedBridge("production"), "status", config)
+
+        for step in ("Profile", "Trusted devices", "Enable Puppy", "Test model"):
+            assert step in result
+
+    def test_status_does_not_mention_puppy_until_it_is_started_here(self, monkeypatch) -> None:
+        assert "Puppy" not in self._run(monkeypatch, _FakeLinkedBridge("production"), "status")
 
 
 class DevHttp(FakeHttp):

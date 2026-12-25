@@ -37,7 +37,8 @@ Hussh One uses the hosted streamable endpoint
 bearer header references the one-time developer credential in the active
 profile's mode-`0600` `.env`; the token is never embedded in MCP configuration.
 
-On a new Hussh One device, bootstrap first reuses an existing
+On a maintainer device, `scripts/hussh-one-bootstrap.sh --maintainer` sets this
+up. Without that flag bootstrap does not touch the connector. It first reuses an existing
 `HUSHH_CONSENT_MCP_TOKEN`. When it is absent and the operator already has GCP
 Application Default Credentials for the UAT project, bootstrap reads the
 dedicated `HUSHH_TECHNOLOGIES_PARTNER_MCP_TOKEN` secret directly from Secret

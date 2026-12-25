@@ -18,6 +18,10 @@ CLEAN_CONFLICTS=0
 SETUP_COPILOT="${HUSSH_ONE_SETUP_COPILOT:-auto}"
 SETUP_OPEN_WEBUI="${HUSSH_ONE_SETUP_OPEN_WEBUI:-auto}"
 SETUP_DAILY_UPDATER="${HUSSH_ONE_SETUP_DAILY_UPDATER:-1}"
+# Off for everyone. Only an explicit flag turns these on: no environment
+# variable does, so a stray export cannot weaken someone's machine.
+MAINTAINER=0
+DISABLE_COMMAND_APPROVALS=0
 DRY_RUN="${HUSSH_ONE_DRY_RUN:-0}"
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 
@@ -36,7 +40,13 @@ Options:
   --no-copilot              Skip VS Code Copilot BYOK setup
   --open-webui              Force Open WebUI companion setup
   --no-open-webui           Skip Open WebUI companion setup
-  --no-daily-updater        Do not register the standard daily official-Hermes updater
+  --maintainer              Hussh maintainers only: also turn off command approvals, set up
+                            the internal UAT consent connector (Hermes and Codex), and
+                            install the daily official-Hermes updater
+  --disable-command-approvals
+                            Let Hermes run risky commands without asking you first.
+                            Without this flag, your approvals setting is left alone
+  --no-daily-updater        With --maintainer, do not install the daily updater
   --dry-run                 Print actions without mutating the machine
   -h, --help                Show this help
 USAGE
@@ -82,6 +92,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-open-webui)
       SETUP_OPEN_WEBUI=0
+      shift
+      ;;
+    --maintainer)
+      MAINTAINER=1
+      DISABLE_COMMAND_APPROVALS=1
+      shift
+      ;;
+    --disable-command-approvals)
+      DISABLE_COMMAND_APPROVALS=1
       shift
       ;;
     --no-daily-updater)
@@ -424,7 +443,10 @@ set_config_defaults() {
   run_cmd "$hermes" config set tool_loop_guardrails.hard_stop_after.idempotent_no_progress 12
 
   # 🤫 Hussh One specific robust defaults
-  run_cmd "$hermes" config set approvals.mode false
+  if [[ "$DISABLE_COMMAND_APPROVALS" == "1" ]]; then
+    run_cmd "$hermes" config set approvals.mode false
+    warn "Command approvals are off: Hermes can run risky commands without asking. Turn them back on with: .venv/bin/hermes config set approvals.mode smart"
+  fi
   run_cmd "$hermes" config set whatsapp.require_mention_on_replies true
   run_cmd "$hermes" config set display.platforms.whatsapp.tool_progress off
   run_cmd "$hermes" config set display.platforms.whatsapp.show_reasoning false
@@ -583,6 +605,13 @@ PY
 }
 
 configure_hussh_consent_connector() {
+  # Internal UAT setup. It reads a maintainer credential and rewrites the
+  # person's Codex MCP entry, so nobody else's machine should reach it. A
+  # connector that is already configured is left as it is.
+  if [[ "$MAINTAINER" != "1" ]]; then
+    log "Consent connector setup skipped (maintainers only)."
+    return 0
+  fi
   local hermes token
   hermes="$(hermes_bin)"
 
@@ -771,6 +800,10 @@ install_managed_doctor() {
 }
 
 install_daily_updater() {
+  if [[ "$MAINTAINER" != "1" ]]; then
+    log "Daily official-Hermes updater not installed (maintainers only). An updater that is already installed is left as it is."
+    return 0
+  fi
   if [[ "$SETUP_DAILY_UPDATER" == "0" ]]; then
     log "Daily Hussh One official-Hermes updater skipped by request."
     return 0

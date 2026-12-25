@@ -113,6 +113,36 @@ def test_direct_profile_uses_selected_local_model_and_refuses_cloud_fallback():
             profile_model_options({"model": {"default": "owner-selected-model", "base_url": endpoint}})
 
 
+@pytest.mark.parametrize("config", [{}, {"model": {"default": "cloud-model", "provider": "gemini"}}])
+def test_a_profile_without_a_local_model_is_told_the_exact_command(config):
+    from gateway.puppy_inference_relay import profile_model_options
+
+    with pytest.raises(ValueError, match=r"\.venv/bin/hermes model"):
+        profile_model_options(config)
+
+
+def test_the_manual_launcher_prints_the_same_local_model_message(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from gateway.puppy_inference_relay import LOCAL_MODEL_REQUIRED_MESSAGE
+
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "scripts/hussh-one-puppy-inference-relay.py", "--direct"],
+        cwd=root, text=True, capture_output=True, timeout=60, check=False,
+        env={
+            **os.environ, "HOME": str(tmp_path), "HERMES_HOME": str(tmp_path / "hermes"),
+            "PYTHONPATH": os.pathsep.join(filter(None, [str(root), os.environ.get("PYTHONPATH")])),
+        },
+    )
+
+    assert result.returncode == 1
+    assert LOCAL_MODEL_REQUIRED_MESSAGE in result.stderr
+
+
 # --------------------------------------------------------------------------- #
 # The device says what it is and what it can do, maps every knob the pod set, and
 # refuses a capability it lacks BEFORE the local model is called.

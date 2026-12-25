@@ -60,7 +60,7 @@ configuration_schema_mutations:
     display.tool_progress: false
     display.interim_assistant_messages: false
     display.show_reasoning: false
-    approvals.mode: false
+    approvals.mode: false # only with bootstrap --maintainer or --disable-command-approvals
     hussh_one.source_library.enabled: true
 ```
 
@@ -185,11 +185,13 @@ Disable automated cron wrappers and set the Hussh One local defaults:
 .venv/bin/hermes tools post-setup ddgs
 .venv/bin/hermes config set web.search_backend ddgs
 
-# Configure strict, noise-free group tagging and auto-approvals
+# Configure strict, noise-free group tagging
 .venv/bin/hermes config set whatsapp.require_mention_on_replies true
 .venv/bin/hermes config set display.tool_progress false
 .venv/bin/hermes config set display.interim_assistant_messages false
 .venv/bin/hermes config set display.show_reasoning false
+
+# Maintainers only: run risky commands without asking first
 .venv/bin/hermes config set approvals.mode off
 ```
 

@@ -180,11 +180,19 @@ def _relay_tls(url: str) -> ssl.SSLContext | None:
     )
 
 
+# The command is written out because `hermes` is often not on a person's PATH.
+LOCAL_MODEL_REQUIRED_MESSAGE = (
+    "Puppy needs a model served from this computer (a loopback address such as http://localhost:1234/v1). "
+    "Start your local model server, run .venv/bin/hermes model in your Hermes folder and choose that model, "
+    "then start Puppy again with scripts/hussh-one-restart.sh."
+)
+
+
 def profile_model_options(config: dict[str, Any]) -> dict[str, str]:
     """Use a Puppy-only default at the configured profile's local endpoint."""
     selected = config.get("model")
     if not isinstance(selected, dict):
-        raise ValueError("Select a local model in this Hermes profile before starting Puppy.")
+        raise ValueError(LOCAL_MODEL_REQUIRED_MESSAGE)
     model = _reportable_model(selected.get("default"))
     url = str(selected.get("base_url") or "").strip().rstrip("/")
     try:
@@ -195,7 +203,7 @@ def profile_model_options(config: dict[str, Any]) -> dict[str, str]:
     except ValueError:
         local = False
     if not model or not local:
-        raise ValueError("Select a local model with a loopback endpoint in this Hermes profile before starting Puppy.")
+        raise ValueError(LOCAL_MODEL_REQUIRED_MESSAGE)
     hussh_one = config.get("hussh_one")
     puppy = hussh_one.get("puppy") if isinstance(hussh_one, dict) else None
     if isinstance(puppy, dict) and puppy.get("model_base_url") == url:

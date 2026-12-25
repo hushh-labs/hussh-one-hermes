@@ -8,7 +8,7 @@ under `scripts/hussh-one-*`.
 |--------|---------|
 | `hussh-one-bootstrap.sh` | Fresh-clone setup; detects + optionally starts a supervisor |
 | `hussh-one-supervisor.sh` | Owns lifecycle (launchd/systemd/s6/screen); install/restart/status |
-| `hussh-one-doctor.sh` | Health check; `--require-services` for strict mode |
+| `hussh-one-doctor.sh` | Health check; `--require-services` for strict mode (WhatsApp and Open WebUI count only when set up) |
 | `lmstudio_health_watchdog.py` | Low-power LM Studio reachability check; metadata-only and no-agent by default |
 | `hussh-one-guard.sh` | Post-merge invariant guard (branding, header, capsule, dashboard) |
 | `hussh-one-restart.sh` | Convenience restart wrapper |
@@ -40,9 +40,10 @@ git switch main
 .venv/bin/hermes config set display.tool_progress false
 .venv/bin/hermes config set display.interim_assistant_messages false
 .venv/bin/hermes config set display.show_reasoning false
-.venv/bin/hermes config set approvals.mode off
 
-# Bootstrap + supervisor
+# Bootstrap + supervisor. Hussh maintainers add --maintainer, which also turns
+# off command approvals, sets up the UAT consent connector and installs the
+# daily updater. Everyone else keeps the prompts.
 scripts/hussh-one-bootstrap.sh --manager auto --start
 ```
 

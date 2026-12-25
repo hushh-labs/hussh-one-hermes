@@ -10,7 +10,7 @@ import argparse
 import logging
 import sys
 
-from gateway.puppy_inference_relay import run_puppy_inference_relay
+from gateway.puppy_inference_relay import LOCAL_MODEL_REQUIRED_MESSAGE, run_puppy_inference_relay
 
 
 if __name__ == "__main__":
@@ -45,7 +45,8 @@ if __name__ == "__main__":
         except KeyboardInterrupt:
             sys.exit(0)
         except ValueError:
-            print("Select a local model with a loopback endpoint in this Hermes profile before starting Puppy.", file=sys.stderr)
+            # Never print the exception: this also catches errors nobody authored.
+            print(LOCAL_MODEL_REQUIRED_MESSAGE, file=sys.stderr)
             sys.exit(1)
         except DirectPodRefused as exc:
             print(f"Puppy could not connect: {exc}", file=sys.stderr)

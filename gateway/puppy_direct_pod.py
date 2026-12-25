@@ -342,6 +342,12 @@ def _validate_binding(
         raise DirectPodRefused("Puppy binding has no pod identity key") from exc
 
 
+OWNER_ENABLE_PUPPY_MESSAGE = (
+    "To enable Puppy for this computer, open Profile in the Hussh app, then Trusted devices. "
+    "Choose Enable Puppy, then Test model."
+)
+
+
 def _json_response(response: Any) -> dict[str, Any]:
     if not response.is_success:
         # Only authored messages reach the terminal; response details may be private.
@@ -354,9 +360,7 @@ def _json_response(response: Any) -> dict[str, Any]:
         except (ValueError, TypeError):
             pass
         if response.status_code == 403 and code == "PUPPY_OWNER_APPROVAL_REQUIRED":
-            raise DirectPodUnavailable(
-                "Open Trusted Devices in the Hussh app and enable Puppy for this computer, then retry."
-            )
+            raise DirectPodUnavailable(OWNER_ENABLE_PUPPY_MESSAGE)
         if (
             response.status_code in {429, 500, 502, 503, 504}
             or response.status_code == 409 and code in {

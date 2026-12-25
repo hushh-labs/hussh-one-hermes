@@ -20,7 +20,7 @@ approval prompts inside a chat thread.
 | `display.tool_progress` | `false` | No mid-turn tool-progress messages |
 | `display.interim_assistant_messages` | `false` | No streaming draft fragments |
 | `display.runtime_footer.enabled` | `false` | No model-metadata footer |
-| `approvals.mode` | `off` | Auto-approve dangerous commands (no in-chat prompts) |
+| `approvals.mode` | `off` (opt-in) | Auto-approve dangerous commands (no in-chat prompts). Bootstrap sets it only with `--maintainer` or `--disable-command-approvals` |
 
 > Note: reasoning is intentionally allowed in the **CLI/TUI** for the owner's own
 > debugging — it is muted only on WhatsApp. This is a per-surface distinction.
@@ -28,7 +28,7 @@ approval prompts inside a chat thread.
 ## Behavior
 - Tools (file reads, web, scripts) run silently in the background; only the final, clean
   answer is delivered.
-- Dangerous-command approval is bypassed (owner trusts their own agent), so no
+- When an owner opts in, dangerous-command approval is bypassed, so no
   `/approve` buttons appear in chat.
 
 ## Privacy / Security

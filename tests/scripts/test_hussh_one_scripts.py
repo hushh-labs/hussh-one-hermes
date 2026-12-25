@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -524,6 +526,201 @@ def test_bootstrap_dry_run_with_temp_home_is_non_mutating(tmp_path):
     assert "dry-run:" in result.stdout
     assert "model.provider" in result.stdout
     assert "hussh-one-doctor.sh" in result.stdout
+
+
+def _bootstrap_with_recorded_commands(tmp_path, *flags, env=None):
+    """Dry-run bootstrap; any real gcloud or codex call is recorded, not made."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    calls = tmp_path / "calls.txt"
+    for name in ("gcloud", "codex"):
+        stub = fake_bin / name
+        stub.write_text(f'#!/usr/bin/env bash\necho "{name} $*" >> "{calls}"\nexit 1\n', encoding="utf-8")
+        stub.chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    result = run_script(
+        "bash", "scripts/hussh-one-bootstrap.sh", "--skip-install", "--skip-build",
+        "--manager", "screen", "--dry-run", *flags,
+        env={
+            "HOME": str(home), "HERMES_HOME": str(home / ".hermes"),
+            "PATH": f"{fake_bin}:{os.environ['PATH']}", **(env or {}),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    return result.stdout + result.stderr
+
+
+CONSENT_SETUP = ("mcp_servers.hushh_consent", "codex mcp", "Secret Manager", "api.uat.hushh.ai")
+UPDATER = "hussh-one-upstream-update.sh --install-daily"
+
+
+def test_bootstrap_defaults_leave_approvals_consent_and_updater_alone(tmp_path):
+    output = _bootstrap_with_recorded_commands(tmp_path, env={"HUSSH_ONE_SETUP_DAILY_UPDATER": "1"})
+
+    assert "approvals.mode" not in output
+    assert UPDATER not in output
+    for internal in CONSENT_SETUP:
+        assert internal not in output
+
+
+def test_bootstrap_maintainer_keeps_the_full_internal_setup(tmp_path):
+    output = _bootstrap_with_recorded_commands(tmp_path, "--maintainer")
+
+    assert "config set approvals.mode false" in output
+    assert UPDATER in output
+    for internal in CONSENT_SETUP:
+        assert internal in output
+
+
+def test_bootstrap_can_turn_off_approvals_without_the_internal_setup(tmp_path):
+    output = _bootstrap_with_recorded_commands(tmp_path, "--disable-command-approvals")
+
+    assert "config set approvals.mode false" in output
+    assert "Command approvals are off" in output
+    assert UPDATER not in output
+    for internal in CONSENT_SETUP:
+        assert internal not in output
+
+
+@pytest.mark.parametrize(
+    ("flags", "env"),
+    [
+        (["--maintainer", "--no-daily-updater"], {}),
+        (["--no-daily-updater", "--maintainer"], {}),
+        (["--maintainer"], {"HUSSH_ONE_SETUP_DAILY_UPDATER": "0"}),
+        (["--no-daily-updater"], {}),
+    ],
+)
+def test_bootstrap_updater_opt_outs_still_work(tmp_path, flags, env):
+    assert UPDATER not in _bootstrap_with_recorded_commands(tmp_path, *flags, env=env)
+
+
+def test_bootstrap_consent_block_calls_nothing_without_maintainer(tmp_path):
+    """Run the block for real (no dry run) with every command stubbed."""
+    text = (ROOT / "scripts/hussh-one-bootstrap.sh").read_text(encoding="utf-8")
+    start = text.index("configure_hussh_consent_connector() {")
+    function = text[start : text.index("\n}\n", start) + 3]
+    calls = tmp_path / "calls.txt"
+    harness = f"""set -euo pipefail
+MAINTAINER="$1"; DRY_RUN=0
+record() {{ echo "$*" >> "{calls}"; }}
+log() {{ :; }}; warn() {{ :; }}
+hermes_bin() {{ echo hermes; }}; env_value() {{ :; }}
+run_cmd() {{ record "$@"; }}
+bootstrap_hussh_consent_token() {{ record secret-lookup; }}
+gcloud() {{ record gcloud "$@"; }}; codex() {{ record codex "$@"; }}
+{function}
+configure_hussh_consent_connector
+"""
+    assert run_script("bash", "-c", harness, "test", "0").returncode == 0
+    assert not calls.exists()
+    # Control: the same stubs do see the maintainer path.
+    assert run_script("bash", "-c", harness, "test", "1").returncode == 0
+    assert "secret-lookup" in calls.read_text() and "codex mcp add" in calls.read_text()
+
+
+def test_bootstrap_help_explains_the_maintainer_flags():
+    result = run_script("bash", "scripts/hussh-one-bootstrap.sh", "--help")
+
+    assert "--maintainer" in result.stdout
+    assert "--disable-command-approvals" in result.stdout
+    assert "--no-daily-updater" in result.stdout
+
+
+def _doctor_service_check(tmp_path, check, *, curl="exit 7", env=None):
+    """Run one real doctor check with --require-services and a stubbed curl."""
+    text = (ROOT / "scripts/hussh-one-doctor.sh").read_text(encoding="utf-8")
+    # The final block of bare calls runs every check; keep the definitions only.
+    definitions = text[: text.index("\ncheck_branch_and_remote\n")]
+    script = tmp_path / "scripts" / "doctor-under-test.sh"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text(
+        definitions.replace('REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"', f'REPO_ROOT="{ROOT}"')
+        + f'\n{check}\necho "failures=$FAILURES"\n',
+        encoding="utf-8",
+    )
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir(exist_ok=True)
+    stub = fake_bin / "curl"
+    stub.write_text(f"#!/usr/bin/env bash\n{curl}\n", encoding="utf-8")
+    stub.chmod(0o755)
+    python = fake_bin / "python3"
+    python.write_text(f'#!/usr/bin/env bash\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    python.chmod(0o755)
+    full_env = {
+        "HOME": str(tmp_path), "HERMES_HOME": str(tmp_path / ".hermes"),
+        "PATH": f"{fake_bin}:{os.environ['PATH']}", "WHATSAPP_ENABLED": "",
+        "HUSSH_ONE_WHATSAPP_HEALTH_URL": "", "HUSSH_ONE_OPEN_WEBUI_URL": "",
+        "HUSSH_ONE_OPEN_WEBUI_LAUNCHER": "", **(env or {}),
+    }
+    result = run_script("bash", str(script), "--require-services", env=full_env)
+    assert result.returncode == 0, result.stderr
+    return result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("check", ["check_whatsapp_health", "check_open_webui_health"])
+def test_strict_doctor_does_not_fail_on_services_nobody_set_up(tmp_path, check):
+    output = _doctor_service_check(tmp_path, check)
+
+    assert "failures=0" in output
+    assert "is not set up on this computer" in output
+
+
+@pytest.mark.parametrize(
+    ("path", "content"),
+    [
+        (".env", "WHATSAPP_ENABLED=true\n"),
+        ("config.yaml", "platforms:\n  whatsapp:\n    enabled: true\n"),
+        ("config.yaml", "gateway:\n  platforms:\n    whatsapp:\n      enabled: true\n"),
+        ("whatsapp/session/creds.json", "{}"),
+    ],
+)
+def test_strict_doctor_fails_when_configured_whatsapp_is_down(tmp_path, path, content):
+    target = tmp_path / ".hermes" / path
+    target.parent.mkdir(parents=True)
+    target.write_text(content, encoding="utf-8")
+
+    assert "failures=1" in _doctor_service_check(tmp_path, "check_whatsapp_health")
+
+
+@pytest.mark.parametrize(
+    ("env_file", "config"),
+    [
+        ("WHATSAPP_ENABLED=false\n", "platforms:\n  whatsapp:\n    enabled: true\n"),
+        ("WHATSAPP_ENABLED=true\n", "platforms:\n  whatsapp:\n    enabled: false\n"),
+    ],
+)
+def test_strict_doctor_respects_whatsapp_turned_off(tmp_path, env_file, config):
+    home = tmp_path / ".hermes"
+    (home / "whatsapp/session").mkdir(parents=True)
+    (home / "whatsapp/session/creds.json").write_text("{}", encoding="utf-8")
+    (home / ".env").write_text(env_file, encoding="utf-8")
+    (home / "config.yaml").write_text(config, encoding="utf-8")
+
+    assert "failures=0" in _doctor_service_check(tmp_path, "check_whatsapp_health")
+
+
+@pytest.mark.parametrize("path", [".hermes/open-webui.env", ".local/bin/start-open-webui-hermes.sh"])
+def test_strict_doctor_fails_when_configured_open_webui_is_down(tmp_path, path):
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    target.write_text("OPEN_WEBUI_PORT=8080\n", encoding="utf-8")
+
+    assert "failures=1" in _doctor_service_check(tmp_path, "check_open_webui_health")
+
+
+@pytest.mark.parametrize(
+    ("check", "variable"),
+    [
+        ("check_whatsapp_health", "HUSSH_ONE_WHATSAPP_HEALTH_URL"),
+        ("check_open_webui_health", "HUSSH_ONE_OPEN_WEBUI_URL"),
+    ],
+)
+def test_strict_doctor_fails_when_a_named_service_address_is_down(tmp_path, check, variable):
+    output = _doctor_service_check(tmp_path, check, env={variable: "http://127.0.0.1:9"})
+
+    assert "failures=1" in output
 
 
 def test_doctor_checks_clone_health_surfaces():

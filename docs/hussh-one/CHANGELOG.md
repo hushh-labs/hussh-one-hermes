@@ -16,6 +16,17 @@ machine-checkable). Use this page when you need to answer *"when did we add X, a
 
 ## 🐶 Puppy One — on-device edge compute
 
+### 2026-12-24: Safer setup for people outside Hussh
+
+Commit: `pending`
+
+Bootstrap no longer turns off command approvals, sets up the internal UAT
+consent connector, or installs the daily updater unless `--maintainer` is
+passed (`--disable-command-approvals` covers approvals alone). The strict
+doctor fails on WhatsApp or Open WebUI only when they are set up.
+`/hussh-one status` names the connected environment and the next Puppy step,
+and connecting to a different environment explains how to move.
+
 ### 2026-09-16 — Local LM Studio model inventory sync
 
 Commit: `pending`

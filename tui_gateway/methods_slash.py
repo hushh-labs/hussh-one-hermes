@@ -382,6 +382,31 @@ def _hussh_one_bridge():
     return get_profile_bridge()
 
 
+def _puppy_setup_line() -> str:
+    """Next Puppy step for ``status``; empty until this profile starts Puppy.
+
+    The gateway-run relay records these refusals only as log codes, so this is
+    where a person can read what to do about them.
+    """
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        config = load_config_readonly()
+        hussh = config.get("hussh_one")
+        puppy = hussh.get("puppy") if isinstance(hussh, dict) else None
+        if not isinstance(puppy, dict) or puppy.get("auto_start") is not True:
+            return ""
+        from gateway.puppy_direct_pod import OWNER_ENABLE_PUPPY_MESSAGE
+        from gateway.puppy_inference_relay import profile_model_options
+    except Exception:
+        return ""  # status must still answer when the profile config cannot be read
+    try:
+        profile_model_options(config)
+    except ValueError as exc:
+        return f"  Puppy: {exc}\n"
+    return f"  Puppy: set to start here. If Hussh One cannot use it: {OWNER_ENABLE_PUPPY_MESSAGE}\n"
+
+
 def _hussh_one_setup_output(arg: str) -> str:
     """Run the chat-safe portion of Hussh One trusted-device onboarding.
 
@@ -408,14 +433,14 @@ def _hussh_one_setup_output(arg: str) -> str:
         try:
             connect_environment = resolve_environment(action[len("connect "):])
         except HusshIdentityError as exc:
-            return f"{exc}\n\nusage: /hussh-one connect [uat|production]"
+            return f"{exc}\n\nusage: /hussh-one connect [production|uat|dev]"
         action = "connect"
     if action not in {"", "disconnect confirm", *HUSSH_ONE_ACTIONS}:
         return f"usage: /hussh-one [{'|'.join(HUSSH_ONE_ACTIONS)}]"
     if action == "help":
         return (
             "Hussh One trusted-device setup:\n"
-            "  /hussh-one connect [uat|production] - link this machine to your Hussh One account (default: hussh_one.environment, else uat)\n"
+            "  /hussh-one connect [production|uat|dev] - link this machine to your Hussh One account (default: hussh_one.environment, else uat)\n"
             "  /hussh-one reconnect — repair an expired login, keeping this device's vault\n"
             "  /hussh-one enroll — secure this device or create your first vault\n"
             "  /hussh-one status — inspect this profile\n\n"
@@ -430,6 +455,22 @@ def _hussh_one_setup_output(arg: str) -> str:
         bridge = _hussh_one_bridge()
         identity = bridge.identity_status()
         vault = bridge.vault_status()
+        linked_environment = (
+            str(identity.get("environment") or "").strip()
+            if identity.get("connected") else ""
+        )
+        if (
+            action == "connect" and connect_environment and linked_environment
+            and connect_environment != linked_environment
+        ):
+            return (
+                f"This Hermes profile is already linked to Hussh One {linked_environment}, "
+                f"not {connect_environment}. Nothing was changed.\n\n"
+                f"To move it to {connect_environment}:\n"
+                "  1. /hussh-one disconnect confirm - unlinks this computer and removes its "
+                "local vault copy and other local Hussh One data. Your vault in Hussh One is not deleted.\n"
+                f"  2. /hussh-one connect {connect_environment}"
+            )
         if action == "status":
             setup_guidance = ""
             if identity.get("onboarding_status") == "login_setup_required":
@@ -470,13 +511,16 @@ def _hussh_one_setup_output(arg: str) -> str:
             return (
                 "Hussh One status for this Hermes profile:\n"
                 f"  identity: {account if account else ('reconnect required to verify account email' if identity.get('connected') else 'not connected')}\n"
-                f"  session: {session_line}\n"
+                + (f"  connected to: {linked_environment}\n" if linked_environment else "")
+                + f"  session: {session_line}\n"
                 f"  remote vault: {remote_vault}\n"
                 f"  vault envelope: {'enrolled' if vault.get('enrolled') else 'not enrolled'}\n"
                 f"  vault: {'unlocked locally' if vault.get('unlocked') else 'locked'}\n"
                 f"  local custody: {custody}\n"
                 f"  owner capability: {capability}\n"
-                f"  encrypted sync: {sync_status} (cursor {sync_cursor})\n\n"
+                f"  encrypted sync: {sync_status} (cursor {sync_cursor})\n"
+                + (_puppy_setup_line() if identity.get("connected") else "")
+                + "\n"
                 f"  setup: {onboarding}\n\n"
                 + setup_guidance
                 + (

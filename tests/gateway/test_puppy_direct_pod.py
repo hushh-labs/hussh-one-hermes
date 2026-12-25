@@ -446,6 +446,8 @@ def test_admission_reuses_trusted_device_key_and_pod_challenge(
         assert "synthetic-private-response" not in str(caught.value)
         if refusal == "PUPPY_OWNER_APPROVAL_REQUIRED":
             assert "enable Puppy" in str(caught.value)
+            for step in ("Profile", "Trusted devices", "Enable Puppy", "Test model"):
+                assert step in str(caught.value)
         assert not identity.signed
         assert not (tmp_path / "hussh-one/puppy-pod-pin.json").exists()
         assert not any(path.endswith(("/challenge", "/admit")) for path in paths)

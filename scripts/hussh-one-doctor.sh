@@ -16,7 +16,9 @@ DRY_RUN="${HUSSH_ONE_DRY_RUN:-0}"
 DASHBOARD_URL="${HUSSH_ONE_DASHBOARD_URL:-http://127.0.0.1:9119}"
 DASHBOARD_URL_EXPLICIT="${HUSSH_ONE_DASHBOARD_URL:+1}"
 WHATSAPP_HEALTH_URL="${HUSSH_ONE_WHATSAPP_HEALTH_URL:-http://127.0.0.1:8473/health}"
+WHATSAPP_HEALTH_URL_EXPLICIT="${HUSSH_ONE_WHATSAPP_HEALTH_URL:+1}"
 OPEN_WEBUI_URL="${HUSSH_ONE_OPEN_WEBUI_URL:-}"
+OPEN_WEBUI_URL_EXPLICIT="${HUSSH_ONE_OPEN_WEBUI_URL:+1}"
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 OPEN_WEBUI_LAUNCHER="${HUSSH_ONE_OPEN_WEBUI_LAUNCHER:-$HOME/.local/bin/start-open-webui-hermes.sh}"
 
@@ -31,7 +33,8 @@ Usage: scripts/hussh-one-doctor.sh [options]
 
 Options:
   --manager auto|launchd|systemd|s6|screen
-  --require-services       Fail if dashboard, WhatsApp, or Open WebUI health is not reachable
+  --require-services       Fail if the dashboard is not reachable, or if WhatsApp or Open WebUI
+                           is set up on this computer but not reachable
   --live-vertex            Run optional live Vertex Claude smoke checks
   --dry-run                Print external service checks without mutating state
   -h, --help               Show this help
@@ -519,9 +522,13 @@ check_dashboard_chat() {
   fi
 }
 
+open_webui_configured() {
+  [[ -n "$OPEN_WEBUI_URL_EXPLICIT" || -e "$HERMES_HOME/open-webui.env" || -e "$OPEN_WEBUI_LAUNCHER" ]]
+}
+
 check_open_webui_health() {
   if ! command -v curl >/dev/null 2>&1; then
-    if [[ "$REQUIRE_SERVICES" == "1" ]]; then
+    if [[ "$REQUIRE_SERVICES" == "1" ]] && open_webui_configured; then
       fail "curl is required for Open WebUI health checks"
     else
       warn "curl unavailable; Open WebUI health skipped"
@@ -538,11 +545,65 @@ check_open_webui_health() {
         ;;
     esac
   done
-  if [[ "$REQUIRE_SERVICES" == "1" ]]; then
+  if ! open_webui_configured; then
+    warn "Open WebUI is not set up on this computer; skipped (optional)"
+  elif [[ "$REQUIRE_SERVICES" == "1" ]]; then
     fail "Open WebUI health not reachable at $OPEN_WEBUI_URL"
   else
     warn "Open WebUI health not reachable at $OPEN_WEBUI_URL; supervisor start/restart will attempt recovery"
   fi
+}
+
+# Prints true or false when config.yaml says whether WhatsApp is enabled, and
+# nothing when it does not say. Same places and order as the gateway's
+# merge_platform_sections(): the last block that names "enabled" wins.
+whatsapp_enabled_in_yaml() {
+  local cfg="$HERMES_HOME/config.yaml" py
+  [[ -r "$cfg" ]] || return 0
+  py="$(python_bin)"
+  [[ -n "$py" ]] || return 0
+  "$py" - "$cfg" <<'PY' 2>/dev/null || true
+import sys
+from pathlib import Path
+
+try:
+    from hermes_yaml import safe_load
+except ImportError:
+    from yaml import safe_load
+
+
+def block(parent, key):
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+config = safe_load(Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")) or {}
+gateway = block(config, "gateway")
+enabled = None
+for section in (
+    block(block(gateway, "platforms"), "whatsapp"),
+    block(block(config, "platforms"), "whatsapp"),
+    block(gateway, "whatsapp"),
+):
+    enabled = section.get("enabled", enabled)
+if enabled is not None:
+    print("true" if str(enabled).strip().lower() in {"true", "1", "yes", "on"} else "false")
+PY
+}
+
+whatsapp_configured() {
+  [[ -n "$WHATSAPP_HEALTH_URL_EXPLICIT" ]] && return 0
+  local flag="${WHATSAPP_ENABLED:-}" yaml_enabled
+  if [[ -z "$flag" && -r "$HERMES_HOME/.env" ]]; then
+    flag="$(sed -nE "s/^(export )?WHATSAPP_ENABLED=[\"']?([A-Za-z0-9]+).*/\2/p" "$HERMES_HOME/.env" | tail -n 1)"
+  fi
+  flag="$(printf '%s' "$flag" | tr '[:upper:]' '[:lower:]')"
+  # An explicit "off" in either place wins, exactly as it does in the gateway.
+  case "$flag" in false|0|no) return 1 ;; esac
+  yaml_enabled="$(whatsapp_enabled_in_yaml)"
+  [[ "$yaml_enabled" == "false" ]] && return 1
+  case "$flag" in true|1|yes|on) return 0 ;; esac
+  [[ "$yaml_enabled" == "true" || -f "$HERMES_HOME/whatsapp/session/creds.json" ]]
 }
 
 check_whatsapp_health() {
@@ -563,7 +624,9 @@ check_whatsapp_health() {
   fi
   body="$(curl "${curl_args[@]}" "$WHATSAPP_HEALTH_URL" 2>/dev/null || true)"
   if [[ -z "$body" ]]; then
-    if [[ "$REQUIRE_SERVICES" == "1" ]]; then
+    if ! whatsapp_configured; then
+      warn "WhatsApp is not set up on this computer; skipped (optional)"
+    elif [[ "$REQUIRE_SERVICES" == "1" ]]; then
       fail "WhatsApp bridge health not reachable at $WHATSAPP_HEALTH_URL"
     else
       warn "WhatsApp bridge health not reachable at $WHATSAPP_HEALTH_URL"
