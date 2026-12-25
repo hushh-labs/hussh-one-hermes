@@ -18,7 +18,7 @@ machine-checkable). Use this page when you need to answer *"when did we add X, a
 
 ### 2026-12-24: Safer setup for people outside Hussh
 
-Commit: `pending`
+Commit: `ee07e7ba77`
 
 Bootstrap no longer turns off command approvals, sets up the internal UAT
 consent connector, or installs the daily updater unless `--maintainer` is
