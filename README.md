@@ -250,7 +250,7 @@ scripts/hussh-one-doctor.sh --require-services
 
 ### Connect your Mac to Hussh One (Puppy)
 
-Pairing needs a Mac with [uv](https://docs.astral.sh/uv/) or Python 3.14, and a local model server such as [LM Studio](https://lmstudio.ai). In Hussh One you need Google or Apple sign-in, a verified phone number, finished setup with a vault, and your own active private agent.
+Pairing needs a Mac with [uv](https://docs.astral.sh/uv/) or Python 3.14, and a local model server such as [LM Studio](https://lmstudio.ai). You do not need to install Node.js or pnpm first. If they are missing, setup skips the web page build, and Hermes downloads its own copies when the dashboard first starts. In Hussh One you need Google or Apple sign-in, a verified phone number, finished setup with a vault, and your own active private agent.
 
 Bootstrap leaves your approval setting alone, so Hermes keeps its approval checks for risky commands. It does not install a nightly updater or change your Codex setup. Those are for Hussh maintainers, who add `--maintainer`. If an older bootstrap turned approvals off on this Mac, turn them back on with `.venv/bin/hermes config set approvals.mode smart`. Bootstrap also sets up Open WebUI, a local chat page, unless you add `--no-open-webui`. The health check fails on WhatsApp or Open WebUI only when they are set up. Puppy does not need either one.
 

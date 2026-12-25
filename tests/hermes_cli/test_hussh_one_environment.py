@@ -557,6 +557,22 @@ class TestALinkedProfileNamesItsEnvironment:
         for step in ("Profile", "Trusted devices", "Enable Puppy", "Test model"):
             assert step in result
 
+    def test_status_still_answers_when_the_profile_config_is_unreadable(self, monkeypatch, caplog) -> None:
+        from hermes_cli import config as config_module
+        from tui_gateway import server
+
+        def unreadable() -> dict:
+            raise OSError("config is unreadable")
+
+        monkeypatch.setattr(server, "_hussh_one_bridge", lambda: _FakeLinkedBridge("production"))
+        monkeypatch.setattr(config_module, "load_config_readonly", unreadable)
+
+        result = server._hussh_one_setup_output("status")
+
+        assert "connected to: production\n" in result
+        assert "Puppy: " not in result
+        assert "Puppy setup line skipped" in caplog.text
+
     def test_status_does_not_mention_puppy_until_it_is_started_here(self, monkeypatch) -> None:
         assert "Puppy" not in self._run(monkeypatch, _FakeLinkedBridge("production"), "status")
 

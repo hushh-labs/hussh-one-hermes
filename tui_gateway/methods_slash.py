@@ -399,12 +399,25 @@ def _puppy_setup_line() -> str:
         from gateway.puppy_direct_pod import OWNER_ENABLE_PUPPY_MESSAGE
         from gateway.puppy_inference_relay import profile_model_options
     except Exception:
-        return ""  # status must still answer when the profile config cannot be read
+        # Status must still answer when the profile config cannot be read.
+        # ``logger`` comes from server.py once this function is rebound there.
+        logger.warning(  # ty: ignore[unresolved-reference]
+            "Puppy setup line skipped: profile config is unreadable", exc_info=True)
+        return ""
     try:
         profile_model_options(config)
     except ValueError as exc:
         return f"  Puppy: {exc}\n"
     return f"  Puppy: set to start here. If Hussh One cannot use it: {OWNER_ENABLE_PUPPY_MESSAGE}\n"
+
+
+def _login_setup_guidance(identity: dict) -> str:
+    """What to do when sign-in stopped before it was set up; empty otherwise."""
+    if identity.get("onboarding_status") != "login_setup_required":
+        return ""
+    from hermes_cli.hussh_one_pkm.client import _authorization_failure_message
+
+    return _authorization_failure_message("login_required") + "\n\n"
 
 
 def _hussh_one_setup_output(arg: str) -> str:
@@ -472,11 +485,7 @@ def _hussh_one_setup_output(arg: str) -> str:
                 f"  2. /hussh-one connect {connect_environment}"
             )
         if action == "status":
-            setup_guidance = ""
-            if identity.get("onboarding_status") == "login_setup_required":
-                from hermes_cli.hussh_one_pkm.client import _authorization_failure_message
-
-                setup_guidance = _authorization_failure_message("login_required") + "\n\n"
+            setup_guidance = _login_setup_guidance(identity)
             remote_vault = "not checked"
             session = {"session": "not_connected", "remedy": "", "reconnect_required": False}
             if identity.get("connected"):

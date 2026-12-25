@@ -190,9 +190,16 @@ Disable automated cron wrappers and set the Hussh One local defaults:
 .venv/bin/hermes config set display.tool_progress false
 .venv/bin/hermes config set display.interim_assistant_messages false
 .venv/bin/hermes config set display.show_reasoning false
+```
 
-# Maintainers only: run risky commands without asking first
-.venv/bin/hermes config set approvals.mode off
+Hermes asks before it runs a risky command. Keep that setting unless you maintain Hussh One.
+
+#### Maintainers only (`--maintainer`)
+
+`scripts/hussh-one-bootstrap.sh --maintainer` turns those questions off on a maintainer's own Mac. To turn them back on, run:
+
+```bash
+.venv/bin/hermes config set approvals.mode smart
 ```
 
 ### Step 4: Bootstrap, Supervisor, and Doctor
