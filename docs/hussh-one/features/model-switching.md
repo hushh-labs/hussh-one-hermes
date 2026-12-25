@@ -79,7 +79,7 @@ Vertex Claude switches run a live access check before mutating the session; stal
 runtimes normalize back to the `google-vertex-claude` adapter.
 
 ## Vertex Claude catalog (live-probed, Jul 2026)
-Four Claude models are enabled in `hushh-pda-uat` via ADC — all accept **1M-token
+Four Claude models are enabled in `<your-gcp-project>` via ADC - all accept **1M-token
 prompts natively** (no beta header) and cap output at **128k**:
 
 | Model | Region | Aliases understood |

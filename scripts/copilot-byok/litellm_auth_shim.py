@@ -63,8 +63,7 @@ LISTEN_PORT = int(os.environ.get("SHIM_PORT", "8644"))
 # The single valid bearer key. Required — refuse to start without it so we never
 # accidentally run an open proxy.
 MASTER_KEY = os.environ.get("LITELLM_MASTER_KEY", "")
-# VS Code Insiders compatibility escape hatch. Disabled by default: when a
-# particular custom-endpoint build silently drops the configured provider key,
+# Compatibility mode for clients that cannot send the local key. Off by default:
 # accept only a headerless request that arrived through the loopback listener.
 # The shim injects the real key only on its private upstream hop to LiteLLM.
 ALLOW_LOOPBACK_ANONYMOUS = os.environ.get(
@@ -88,6 +87,32 @@ def _is_loopback_request(request: Request) -> bool:
         return ipaddress.ip_address(client.host).is_loopback
     except ValueError:
         return False
+
+
+_LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+def _is_local_host_header(value: str | None) -> bool:
+    """True when ``Host`` names this machine, with or without a port."""
+    if not value:
+        return False
+    host, colon, port = value.strip().lower().rpartition(":")
+    if colon and port.isdigit():
+        return host in _LOCAL_HOSTS
+    return value.strip().lower() in _LOCAL_HOSTS
+
+
+def _is_local_client_request(request: Request) -> bool:
+    """True for editor and command-line clients on this machine.
+
+    These send no ``Origin``, and send ``Sec-Fetch-Site: none`` or omit it.
+    """
+    return (
+        len(request.headers.getlist("host")) == 1
+        and _is_local_host_header(request.headers.get("host"))
+        and "origin" not in request.headers
+        and all(site.strip().lower() == "none" for site in request.headers.getlist("sec-fetch-site"))
+    )
 
 
 def _is_missing_or_blank_bearer(raw_auth: str | None) -> bool:
@@ -117,6 +142,20 @@ _TIMEOUT = httpx.Timeout(connect=15.0, read=None, write=None, pool=30.0)
 _LIMITS = httpx.Limits(max_connections=64, max_keepalive_connections=16)
 
 _client: httpx.AsyncClient | None = None
+
+
+def _forbidden() -> JSONResponse:
+    return JSONResponse(
+        {
+            "error": {
+                "message": "This endpoint only serves local editor and command-line clients.",
+                "type": "invalid_request_error",
+                "code": "local_clients_only",
+                "param": None,
+            }
+        },
+        status_code=403,
+    )
 
 
 def _unauthorized(detail: str) -> JSONResponse:
@@ -495,6 +534,8 @@ async def _send_with_retry(method: str, url: str, headers, body: bytes):
 
 
 async def _proxy(request: Request) -> Response:
+    if not _is_local_client_request(request):
+        return _forbidden()
     # ── Auth gate (the whole reason this shim exists) ──
     if not MASTER_KEY:
         # Fail closed — never serve as an open relay.
@@ -657,6 +698,8 @@ async def _proxy(request: Request) -> Response:
 
 
 async def _health(request: Request) -> Response:
+    if not _is_local_client_request(request):
+        return _forbidden()
     # Liveness is unauthenticated (no secret revealed); also probes upstream.
     assert _client is not None
     try:

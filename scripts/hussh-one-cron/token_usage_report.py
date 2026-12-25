@@ -14,8 +14,8 @@ HONESTY CONTRACT (do not regress):
 * Cost is an ESTIMATE = real_token_counts x official published list price
   (per 1M tokens), and it INCLUDES cache read + cache write, which dominate
   long agentic runs (e.g. Opus cache-read >> raw input). It is NOT the amount
-  GCP actually billed. There is currently NO BigQuery billing export configured
-  in any hushh GCP project, so true invoiced spend is not queryable from here.
+  GCP actually billed. Invoiced spend is reported separately, and only when a
+  BigQuery billing export is configured.
   The report must label cost as a list-price estimate, never as "billed".
 
 If a model has no price entry we emit cost=null for it and flag it, rather than
@@ -26,6 +26,13 @@ import sqlite3
 import json
 import time
 from datetime import datetime, timedelta
+
+# Where to read spend from. Set these in ~/.hermes/.env; without them the report
+# still shows token counts and the list-price estimate.
+BILLING_PROJECT = os.environ.get("HUSSH_ONE_BILLING_PROJECT", "").strip()
+BILLING_PROJECT_NUMBER = os.environ.get("HUSSH_ONE_BILLING_PROJECT_NUMBER", "").strip()
+BILLING_ACCOUNT = os.environ.get("HUSSH_ONE_BILLING_ACCOUNT", "").strip()
+BILLING_GCLOUD_ACCOUNT = os.environ.get("HUSSH_ONE_BILLING_GCLOUD_ACCOUNT", "").strip()
 
 HOME = os.path.expanduser("~")
 HERMES_DIR = os.path.join(HOME, ".hermes")
@@ -174,9 +181,15 @@ def get_budget_credits(monthly_estimate):
         "available": False,
         "basis": "remaining = monthly budget cap - list-price estimate (NOT invoiced balance)",
     }
+    if not (BILLING_PROJECT and BILLING_ACCOUNT):
+        result["error"] = "billing project and account are not set"
+        return result
     try:
+        token_command = ["gcloud", "auth", "print-access-token"]
+        if BILLING_GCLOUD_ACCOUNT:
+            token_command.append(f"--account={BILLING_GCLOUD_ACCOUNT}")
         tok = subprocess.run(
-            ["gcloud", "auth", "print-access-token", "--account=kushal@hushh.ai"],
+            token_command,
             check=False, capture_output=True, text=True, encoding="utf-8", timeout=30,
         ).stdout.strip()
         if not tok:
@@ -187,8 +200,7 @@ def get_budget_credits(monthly_estimate):
         if not tok:
             result["error"] = "no gcloud token available"
             return result
-        # Billing account attached to hushh-pda-uat (MS USBANK MASTERCARD).
-        acct = "014D7F-FD970D-D2459E"
+        acct = BILLING_ACCOUNT
         hdr = "header = " + chr(34) + "Authorization: " + "Bea" + "rer " + tok + chr(34)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".cfg", delete=False) as f:
             f.write(hdr + "\n")
@@ -196,16 +208,13 @@ def get_budget_credits(monthly_estimate):
         try:
             out = subprocess.run(
                 ["curl", "-sS", "-K", cfg,
-                 "-H", "x-goog-user-project: hushh-pda-uat", "--max-time", "20",
+                 "-H", f"x-goog-user-project: {BILLING_PROJECT}", "--max-time", "20",
                  f"https://billingbudgets.googleapis.com/v1/billingAccounts/{acct}/budgets"],
                 check=False, capture_output=True, text=True, encoding="utf-8", timeout=30,
             ).stdout
         finally:
             os.unlink(cfg)
         data = json.loads(out)
-        # hushh-pda-uat's project number — used to flag budgets that are
-        # scoped to OTHER projects so we never imply false precision.
-        OUR_PROJECT_NUM = "745506018753"
         budgets = []
         for b in data.get("budgets", []):
             amt = b.get("amount", {}).get("specifiedAmount", {})
@@ -217,9 +226,11 @@ def get_budget_credits(monthly_estimate):
                 "scoped_projects": scoped,
                 "remaining_vs_estimate_usd": round(cap - monthly_estimate, 2),
             }
-            if scoped and not any(OUR_PROJECT_NUM in s for s in scoped):
+            if scoped and BILLING_PROJECT_NUMBER and not any(
+                BILLING_PROJECT_NUMBER in s for s in scoped
+            ):
                 entry["scope_note"] = (
-                    "budget is scoped to a different project than hushh-pda-uat; "
+                    f"budget is scoped to a different project than {BILLING_PROJECT}; "
                     "remaining figure is indicative only"
                 )
             budgets.append(entry)
@@ -241,12 +252,16 @@ def get_gcp_billing_data():
     or queries monthly cost/project breakdown if the export tables are active.
     """
     result = {
-        "configured": True,
-        "dataset": "hushh-pda-uat:billing",
+        "configured": bool(BILLING_PROJECT),
+        "dataset": f"{BILLING_PROJECT}:billing" if BILLING_PROJECT else None,
         "available": False,
         "status": "initializing",
         "message": "BigQuery billing export is successfully configured. Tables are currently initializing (Google takes 2 to 24 hours to populate the first rows)."
     }
+    if not BILLING_PROJECT:
+        result["status"] = "not_configured"
+        result["message"] = "Billing export is not set up on this machine."
+        return result
     
     try:
         try:
@@ -262,7 +277,7 @@ def get_gcp_billing_data():
             return result
         import datetime
 
-        client = bigquery.Client(project="hushh-pda-uat")
+        client = bigquery.Client(project=BILLING_PROJECT)
         dataset_ref = client.dataset("billing")
         tables = list(client.list_tables(dataset_ref))
         
@@ -289,7 +304,7 @@ def get_gcp_billing_data():
               service.description as service_description,
               SUM(cost) as raw_cost,
               SUM((SELECT SUM(c.amount) FROM UNNEST(credits) c)) as credit_reduction
-            FROM `hushh-pda-uat.billing.{billing_table}`
+            FROM `{BILLING_PROJECT}.billing.{billing_table}`
             WHERE usage_start_time >= TIMESTAMP('{first_of_month}')
             GROUP BY project_id, service_description
             ORDER BY raw_cost DESC

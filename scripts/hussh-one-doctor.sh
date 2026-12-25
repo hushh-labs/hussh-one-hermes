@@ -722,7 +722,7 @@ check_copilot_byok() {
   local allow_anonymous=0
   if grep -q 'HUSSH_SHIM_ALLOW_LOOPBACK_ANONYMOUS="1"' "$shim_launcher" 2>/dev/null; then
     allow_anonymous=1
-    pass "Copilot BYOK loopback compatibility mode accepts missing or blank-bearer local requests"
+    warn "Copilot BYOK accepts local requests without its key; to require the key, run: scripts/hussh-one-copilot-setup.sh --start (add --launchd on macOS), then reload VS Code"
   fi
   if ALLOW_ANONYMOUS="$allow_anonymous" "$py" - <<'PY'
 import os, urllib.request, urllib.error, sys
@@ -754,6 +754,10 @@ PY
   # Copilot sends an empty bearer, the shim 401s, and Copilot silently falls back
   # to its metered hosted model — surfacing as a bogus "credit limit" error.
   local want_key="${KEY:-}"
+  if [[ -z "$want_key" && -s "$HERMES_HOME/litellm-master-key" ]]; then
+    want_key="$(tr -d '[:space:]' < "$HERMES_HOME/litellm-master-key")"
+  fi
+  # Earlier installs kept the key inside the launcher.
   [[ -z "$want_key" ]] && want_key="$(grep -o 'LITELLM_MASTER_KEY="[^"]*"' "$proxy_launcher" 2>/dev/null | cut -d'"' -f2 || true)"
   local vs_dir
   for vs_dir in \
@@ -779,6 +783,11 @@ for b in vertex:
         sys.exit(1)  # missing/placeholder key — the silent-fallback trap
     if want and k != want:
         sys.exit(4)  # stale key — won't match the shim
+    if want and any(
+        (m.get("requestHeaders") or {}).get("Authorization") != "Bearer " + want
+        for m in b.get("models", []) if isinstance(m, dict)
+    ):
+        sys.exit(5)  # written before VS Code's supported header field was used
 sys.exit(0)
 PY
     then
@@ -786,6 +795,7 @@ PY
     else
       case $? in
         3) : ;;  # endpoint not in this edition — silent
+        5) warn "VS Code Vertex ADC models in $cfg do not send the local key themselves; re-run: scripts/hussh-one-copilot-setup.sh" ;;
         4) warn "VS Code Vertex ADC key STALE in $cfg (won't match shim); re-run: scripts/hussh-one-copilot-setup.sh" ;;
         *) warn "VS Code Vertex ADC key MISSING/placeholder in $cfg — Copilot will silently fall back to a metered model (bogus 'credit limit'). Re-run: scripts/hussh-one-copilot-setup.sh" ;;
       esac

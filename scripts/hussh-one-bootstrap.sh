@@ -15,7 +15,7 @@ SKIP_INSTALL=0
 SKIP_BUILD=0
 LIVE_SMOKE=0
 CLEAN_CONFLICTS=0
-SETUP_COPILOT="${HUSSH_ONE_SETUP_COPILOT:-auto}"
+SETUP_COPILOT=0
 SETUP_OPEN_WEBUI="${HUSSH_ONE_SETUP_OPEN_WEBUI:-auto}"
 SETUP_DAILY_UPDATER="${HUSSH_ONE_SETUP_DAILY_UPDATER:-1}"
 # Off for everyone. Only an explicit flag turns these on: no environment
@@ -36,8 +36,8 @@ Options:
   --skip-build              Do not build TUI/dashboard frontend assets
   --live-smoke              Run optional live Vertex smoke checks from doctor
   --clean-conflicts         Let supervisor clean stale conflicting sessions
-  --copilot                 Force VS Code Copilot BYOK setup when prerequisites exist
-  --no-copilot              Skip VS Code Copilot BYOK setup
+  --copilot                 Also set up VS Code Copilot BYOK (off by default)
+  --no-copilot              Skip VS Code Copilot BYOK setup (the default)
   --open-webui              Force Open WebUI companion setup
   --no-open-webui           Skip Open WebUI companion setup
   --maintainer              Hussh maintainers only: also turn off command approvals, set up
@@ -726,11 +726,7 @@ setup_copilot_byok() {
     fi
   done
   if [[ -z "$editor_dir" ]]; then
-    if [[ "$SETUP_COPILOT" == "1" ]]; then
-      warn "No supported VS Code user profile found; Copilot BYOK was skipped"
-    else
-      log "Copilot BYOK skipped: no supported VS Code installation found."
-    fi
+    warn "No supported VS Code user profile found; Copilot BYOK was skipped"
     return 0
   fi
   if ! command -v gcloud >/dev/null 2>&1 \
@@ -740,7 +736,7 @@ setup_copilot_byok() {
     return 0
   fi
 
-  local args=("$SCRIPT_DIR/hussh-one-copilot-setup.sh" --start --allow-unauthenticated-loopback)
+  local args=("$SCRIPT_DIR/hussh-one-copilot-setup.sh" --start)
   if [[ "$(uname -s)" == "Darwin" ]]; then
     args+=(--launchd)
   fi
