@@ -70,6 +70,10 @@ async def test_reconnect_reuses_session_inventory_past_check_fn_ttl(tmp_path, mo
     from gateway.session_controls import AuthorityConnection
     from tools import registry as registry_mod, schemas as tool_schemas
 
+    import utils.files
+
+    # The newly written profile settles before reconnect, even on a fast runner.
+    monkeypatch.setattr(utils.files, "mtime_is_racy", lambda _mtime_ns: True)
     tool_name = "reconnect_probe_tool"
     probe_calls = []
     registry_mod.registry.register(
@@ -115,6 +119,7 @@ async def test_reconnect_reuses_session_inventory_past_check_fn_ttl(tmp_path, mo
 
         # Simulate >30 s elapsed so tools.registry's check_fn TTL and tools.schemas memo both expire.
         clock.now += registry_mod._CHECK_FN_TTL_SECONDS + 5.0
+        monkeypatch.setattr(utils.files, "mtime_is_racy", lambda _mtime_ns: False)
         # Live DB metadata changed while connected — local_session_info must still stay fresh.
         authority.persistence.sessions.set_title(sid, "Renamed Before Drop")
 

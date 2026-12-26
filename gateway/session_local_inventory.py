@@ -184,8 +184,16 @@ def _config_file_fingerprint(profile_id):
     if not profile_id:
         return None
     try:
-        from hermes_cli.config_backend import config_cache_version
-        return config_cache_version(Path(str(profile_id)) / 'config.yaml')
+        from agent.safe_worker_policy import worker_config_snapshot
+        from hermes_cli.config_backend import config_cache_version, supports_file_tooling
+        from utils import file_cache_version
+
+        path = Path(str(profile_id)) / 'config.yaml'
+        if not supports_file_tooling() or worker_config_snapshot() is not None:
+            return config_cache_version(path)
+        # Reconnects span the timestamp race window. A digest that expires when the
+        # file settles would invalidate an unchanged inventory after session.create.
+        return file_cache_version(path, always_digest=True)
     except (FileNotFoundError, OSError, ImportError):
         return None
 

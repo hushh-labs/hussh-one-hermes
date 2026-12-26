@@ -269,17 +269,18 @@ Bootstrap leaves your approval setting alone, so Hermes keeps its approval check
 | Your app | Command | Sign in at |
 | --- | --- | --- |
 | Production | `/hussh-one connect production` | `https://one.hushh.ai` |
+| Stage (`stage_dark`) | `/hussh-one connect stage` | `https://stage.one.hussh.ai` |
 | UAT | `/hussh-one connect uat` | `https://uat.one.hushh.ai` |
 | Dev | `/hussh-one connect dev` ([extra setup](./docs/hussh-one/features/trusted-device-pkm.md#dev-profiles)) | `https://dev.one.hushh.ai` |
 
-Without a name, `/hussh-one connect` uses UAT unless your Hermes settings name another one. `/hussh-one status` shows which one this Mac is connected to.
+Each environment has its own link and local vault. Without a name, `/hussh-one connect` keeps the active environment or uses your configured setting. A fresh setup defaults to Production. Legacy links without an environment name use UAT. Check the active link with `/hussh-one status`.
 
 If it does not work:
 
 - **The browser says to sign in to One:** sign in at the address in the table, then run the connect command again.
 - **Status shows a Puppy line:** it names the next step, such as choosing a local model.
 - **Status says the login expired:** run `/hussh-one reconnect`. It keeps your vault.
-- **You connected to the wrong one:** run `/hussh-one disconnect confirm`, then connect again. This removes the local vault copy from this Mac. Your vault in One stays.
+- **Switch environments.** Run `/hussh-one env` to list your links, then use a linked slot with `/hussh-one env stage`, for example. For a new slot, use its connect command above. Switching keeps your other vaults intact.
 - **Enable Puppy is missing:** check that your private agent is active and that the same account is connected on the Mac.
 - **Test model fails:** check that the Mac is awake and LM Studio is running. After changing the model or reconnecting, run `scripts/hussh-one-restart.sh`.
 
