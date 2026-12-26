@@ -105,7 +105,7 @@ def test_local_http_response_is_persisted_in_same_session(local_front, tmp_path)
         db.close()
 
 
-def test_wire_budget_uses_loaded_window_over_catalog(local_front, tmp_path):
+def test_wire_budget_is_capped_for_a_model_on_this_machine(local_front, tmp_path):
     from hermes_state import SessionDB
     url, requests, _, _ = local_front
     db = SessionDB(tmp_path / "state.db")
@@ -116,7 +116,7 @@ def test_wire_budget_uses_loaded_window_over_catalog(local_front, tmp_path):
         result = agent.run_conversation("Give one short response.")
         assert result["final_response"] == "Verified local response."
         assert len(requests) == 1
-        assert 100000 < requests[0]["max_tokens"] < 131072
+        assert requests[0]["max_tokens"] == 4096  # neither the catalog nor the loaded window raises it
     finally:
         db.close()
 

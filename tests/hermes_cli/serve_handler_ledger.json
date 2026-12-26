@@ -2,7 +2,7 @@
  "counts": {
   "http": {
    "keep-host-wide": 1,
-   "undecided": 376
+   "undecided": 377
   },
   "rpc": {
    "authority": 121,
@@ -286,6 +286,7 @@
   {"current_path": "hermes_cli.web_routers.actions:update_hermes", "decision": "undecided", "handler": "POST /api/hermes/update", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.actions:cancel_hermes_update", "decision": "undecided", "handler": "POST /api/hermes/update/cancel", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.hussh_one:hussh_one_connect", "decision": "undecided", "handler": "POST /api/hussh-one/connect", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.hussh_one:hussh_one_select_environment", "decision": "undecided", "handler": "POST /api/hussh-one/environment", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.hussh_one:hussh_one_vault_enroll_native", "decision": "undecided", "handler": "POST /api/hussh-one/vault/enroll-native", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.hussh_one:hussh_one_vault_lock", "decision": "undecided", "handler": "POST /api/hussh-one/vault/lock", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.hussh_one:hussh_one_vault_unlock", "decision": "undecided", "handler": "POST /api/hussh-one/vault/unlock", "kind": "http", "ref": ""},

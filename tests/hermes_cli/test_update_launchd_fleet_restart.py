@@ -285,6 +285,9 @@ def _fleet(monkeypatch, tmp_path, *, current, labels, located,
         rec.kickstarts.append(f"{domain}/{label}")
 
     monkeypatch.setattr(gw, "_launchd_kickstart", fake_kickstart)
+    # The fake PIDs (100, 200, 300) can belong to real processes on a busy Mac. Without a start time
+    # they prove no identity, so none is mistaken for a gateway that is still finishing its work.
+    monkeypatch.setattr("hermes_cli.update_cmd_fleet._signalled_identity", lambda _pid: None)
 
     def fake_wait(label, old_pid, timeout, domain):
         rec.waits.append(f"{domain}/{label}")

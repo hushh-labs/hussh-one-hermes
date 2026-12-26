@@ -51,3 +51,27 @@ def test_recovery_budget_is_finite():
     assert recovery_allowed(attempts=0, identical_failures=0, max_attempts=3)
     assert not recovery_allowed(attempts=3, identical_failures=0, max_attempts=3)
     assert not recovery_allowed(attempts=0, identical_failures=3, max_attempts=3)
+
+
+def test_a_call_that_loses_the_first_open_race_tries_again(tmp_path, monkeypatch):
+    """SQLite refuses the loser of the journal-mode race at once, so one of four first calls used to fail."""
+    from agent import local_recovery
+
+    refusals = ["database is locked", "database is locked"]
+
+    class LosesTheRace(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql.replace(" ", "").upper() == "PRAGMAJOURNAL_MODE=WAL" and refusals:
+                raise sqlite3.OperationalError(refusals.pop())
+            return super().execute(sql, *args)
+
+    connect = sqlite3.connect
+    monkeypatch.setattr(sqlite3, "connect", lambda *a, **k: connect(*a, **{**k, "factory": LosesTheRace}))
+    monkeypatch.setattr(local_recovery, "get_hermes_home", lambda: tmp_path)
+
+    conn = local_recovery._connect()
+    try:
+        assert conn.execute("SELECT count(*) FROM local_attempts").fetchone()[0] == 0
+    finally:
+        conn.close()
+    assert refusals == []

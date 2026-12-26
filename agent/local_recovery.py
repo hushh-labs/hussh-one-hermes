@@ -43,13 +43,27 @@ def _db_path():
     return get_hermes_home().resolve() / "local-runtime.db"
 
 
+def _enable_wal(conn: sqlite3.Connection) -> None:
+    """Calls that start together race to set up a new file, and SQLite refuses the losers at once, whatever
+    the busy timeout. Not ``open_db``: its full disk flush is slow enough on a loaded Mac to read as busy."""
+    for delay in (0.01, 0.02, 0.04, 0.08, 0.16, 0.32):
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if str(exc).lower() != "database is locked":
+                raise
+        time.sleep(delay)
+    conn.execute("PRAGMA journal_mode=WAL")
+
+
 def _connect() -> sqlite3.Connection:
     path = _db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=5)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout=5000")
-    conn.execute("PRAGMA journal_mode=WAL")
+    _enable_wal(conn)
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute(
         """CREATE TABLE IF NOT EXISTS local_attempts (

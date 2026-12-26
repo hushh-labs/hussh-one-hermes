@@ -2824,11 +2824,11 @@ def _relay_sync_completion(
         import openai
         is_request_owned_local = isinstance(client, (openai.OpenAI, CodexAuxiliaryClient))
     if is_request_owned_local:
-        from agent.local_auxiliary_request import LocalAuxiliaryRequest
+        from agent.local_auxiliary_request import LocalAuxiliaryRequest, route_provider
         local_request = LocalAuxiliaryRequest(
             client, lambda: _local_auxiliary_lease(client, kwargs),
             verify=_resolve_aux_verify(client_base_url),
-            purpose=str(task or "auxiliary"),
+            purpose=str(task or "auxiliary"), provider=route_provider(client, provider, relay_context),
         )
         raw_callback = lambda request: local_request.run(request, create_request)
     judged: list[_ClassifiedAttempt] = []

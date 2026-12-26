@@ -12,11 +12,22 @@ from typing import Any, Callable
 logger = logging.getLogger(__name__)
 
 
+def route_provider(client: Any, provider: str | None, context: dict[str, Any]) -> str:
+    """Name the provider behind a loopback route. An unnamed one counts as on-device, the strict choice."""
+    clients = (client, getattr(client, "_real_client", None))
+    names = (provider, context.get("provider"), *(getattr(c, "_hermes_aux_effective_provider", "") for c in clients))
+    return next((n for n in names if isinstance(n, str) and n.strip().lower() not in {"", "auto", "main"}), "local")
+
+
 class LocalAuxiliaryRequest:
-    def __init__(self, client: Any, acquire: Callable[[], Any], verify: Any = True, purpose: str = "auxiliary"):
+    def __init__(self, client: Any, acquire: Callable[[], Any], verify: Any = True, purpose: str = "auxiliary",
+                 provider: str = "local"):
         self.shared = client
         self.acquire = acquire
         self.verify = verify
+        # The main chat path's on-device test needs the real name: a loopback proxy or a plugin's own
+        # server is not a model on this machine and must not inherit its small limits.
+        self.provider = provider
         self.purpose = purpose if purpose in {"compression", "vision", "browser_vision", "memory", "auxiliary"} else "auxiliary"
         self.priority = "interactive" if self.purpose in {"vision", "browser_vision"} else "background"
         self.cancelled = threading.Event()
@@ -35,7 +46,7 @@ class LocalAuxiliaryRequest:
         from types import SimpleNamespace
         from agent.puppy_local_runtime import guarded_request
 
-        route = SimpleNamespace(base_url=str(self.shared.base_url), provider="local")
+        route = SimpleNamespace(base_url=str(self.shared.base_url), provider=self.provider)
         with guarded_request(route, request, background=self.priority == "background") as guard:
             return self._run_owned(guard.payload if guard else request, create, guard)
 
@@ -58,6 +69,10 @@ class LocalAuxiliaryRequest:
             except BaseException:
                 transport.close()
                 raise
+            if self.provider.strip().lower() in {"lmstudio", "lm-studio", "lm_studio"}:
+                # The Responses adapter reads the name here. Without it, LM Studio on a port other than
+                # 1234 is sent no output cap.
+                getattr(owned, "_real_client", owned)._hermes_aux_effective_provider = self.provider
             with self._lock:
                 self._client = owned
             self._check()
