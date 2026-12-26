@@ -30,6 +30,21 @@ reload VS Code. The usage report reads its billing project from
 
 ---
 
+## 🔐 Trusted-device links
+
+### 2026-12-25: One link per environment, and a switch between them
+
+Commit: `pending`
+
+A profile now keeps a separate Hussh One link for production, stage, UAT and
+dev. `/hussh-one env`, `hussh_one.environment` and the Advanced section of the
+desktop settings switch between them without disconnecting, and a running Puppy
+relay follows. New links go to production by default. An existing link stays
+where it is and stays in use; nothing has to be linked again. If you disconnect
+a UAT link and want it back, name it: `/hussh-one connect uat`.
+
+---
+
 ## 🐶 Puppy One — on-device edge compute
 
 ### 2026-12-24: Safer setup for people outside Hussh

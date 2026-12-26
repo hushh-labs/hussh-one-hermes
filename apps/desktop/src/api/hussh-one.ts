@@ -7,6 +7,18 @@
 // call convention as the rest of api/.
 import { getApiRequestProfile, hermesApi, profileScoped } from './client'
 
+export type HusshOneEnvironment = 'dev' | 'production' | 'stage' | 'uat'
+
+/** One environment's own link. A profile can hold one of each, side by side. */
+export interface HusshOneEnvironmentLink {
+  environment: HusshOneEnvironment
+  active: boolean
+  connected: boolean
+  account_email: string | null
+  vault_enrolled: boolean
+  approval: 'error' | 'waiting' | null
+}
+
 export interface HusshOneStatus {
   identity: {
     connected: boolean
@@ -30,6 +42,8 @@ export interface HusshOneStatus {
   onboarding: {
     remote_vault: 'not_connected' | 'available' | 'not_created' | 'unavailable'
   }
+  // Absent when an older gateway answers.
+  environments?: HusshOneEnvironmentLink[]
 }
 
 export function getHusshOneStatus(): Promise<HusshOneStatus> {
@@ -39,7 +53,8 @@ export function getHusshOneStatus(): Promise<HusshOneStatus> {
   })
 }
 
-export function connectHusshOne(deviceName = 'Hermes on Mac'): Promise<{
+/** Blank connects the environment this profile is using. */
+export function connectHusshOne(environment?: HusshOneEnvironment, deviceName = 'Hermes on Mac'): Promise<{
   status: 'waiting'
   authorization_url: string
   expires_in: number
@@ -48,7 +63,20 @@ export function connectHusshOne(deviceName = 'Hermes on Mac'): Promise<{
     ...profileScoped(),
     path: '/api/hussh-one/connect',
     method: 'POST',
-    body: { device_name: deviceName }
+    body: { device_name: deviceName, ...(environment ? { environment } : {}) }
+  })
+}
+
+/** Use another environment that is already linked. Removes nothing. */
+export function selectHusshOneEnvironment(environment: HusshOneEnvironment): Promise<{
+  environment: HusshOneEnvironment
+  environments: HusshOneEnvironmentLink[]
+}> {
+  return hermesApi({
+    ...profileScoped(),
+    path: '/api/hussh-one/environment',
+    method: 'POST',
+    body: { environment }
   })
 }
 
@@ -84,10 +112,11 @@ export function lockHusshOneVault(): Promise<{ locked: boolean }> {
   })
 }
 
-export function disconnectHusshOne(): Promise<{ connected: boolean; revoked: boolean }> {
+/** Names the environment on screen, so a switch made elsewhere cannot redirect it. */
+export function disconnectHusshOne(environment?: string): Promise<{ connected: boolean; revoked: boolean }> {
   return hermesApi({
     ...profileScoped(),
-    path: '/api/hussh-one/connection',
+    path: `/api/hussh-one/connection${environment ? `?environment=${encodeURIComponent(environment)}` : ''}`,
     method: 'DELETE'
   })
 }

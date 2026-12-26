@@ -58,7 +58,7 @@ class _FakeHusshOneLifecycleBridge:
 
 def test_hussh_one_disconnect_requires_explicit_second_command(monkeypatch):
     bridge = _FakeHusshOneLifecycleBridge()
-    monkeypatch.setattr(server, "_hussh_one_bridge", lambda: bridge)
+    monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: bridge)
 
     preview = server._hussh_one_setup_output("disconnect")
 
@@ -69,7 +69,7 @@ def test_hussh_one_disconnect_requires_explicit_second_command(monkeypatch):
 
 def test_hussh_one_confirmed_disconnect_revokes_then_offers_reconnect(monkeypatch):
     bridge = _FakeHusshOneLifecycleBridge()
-    monkeypatch.setattr(server, "_hussh_one_bridge", lambda: bridge)
+    monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: bridge)
 
     result = server._hussh_one_setup_output("disconnect   confirm")
 
@@ -79,7 +79,7 @@ def test_hussh_one_confirmed_disconnect_revokes_then_offers_reconnect(monkeypatc
 
 def test_hussh_one_confirmed_disconnect_is_idempotent_when_not_connected(monkeypatch):
     bridge = _FakeHusshOneLifecycleBridge(connected=False)
-    monkeypatch.setattr(server, "_hussh_one_bridge", lambda: bridge)
+    monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: bridge)
 
     result = server._hussh_one_setup_output("disconnect confirm")
 
@@ -94,7 +94,7 @@ def test_hussh_one_confirmed_disconnect_reports_unverified_remote_revoke(monkeyp
         "local_disconnected": True,
         "remote_revocation": "unverified",
     }
-    monkeypatch.setattr(server, "_hussh_one_bridge", lambda: bridge)
+    monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: bridge)
 
     result = server._hussh_one_setup_output("disconnect confirm")
 

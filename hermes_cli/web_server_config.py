@@ -70,6 +70,10 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
         "IANA timezone (e.g. America/New_York). Blank uses the system timezone.",
         *_timezone_options(), searchable=True, clearable=True,
     ),
+    "hussh_one.environment": _select(
+        "Hussh One environment. Each keeps its own link and vault. Blank uses production.",
+        "", "production", "stage", "uat", "dev",
+    ),
     "memory.provider": _select("Memory provider plugin", *_memory_provider_options()),
     "model": {
         "type": "string",

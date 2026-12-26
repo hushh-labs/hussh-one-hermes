@@ -43,7 +43,7 @@ class _SealStatusHttp:
 
 
 def _identity_for_status(tmp_path: Path, http) -> HusshIdentityClient:
-    identity = HusshIdentityClient(
+    identity = HusshIdentityClient(environment="uat",
         profile_home=tmp_path,
         keychain=SimpleNamespace(get=lambda _a: None, set=lambda _a, _v: None),
         http=http,
@@ -250,7 +250,7 @@ def test_identity_revocation_delegates_to_the_full_seal(tmp_path):
     # A revoked device must run the owner's seal, not the credential-only
     # disconnect that leaves the envelope and replica behind.
     calls: list[str] = []
-    identity = HusshIdentityClient(
+    identity = HusshIdentityClient(environment="uat",
         profile_home=tmp_path,
         keychain=SimpleNamespace(get=lambda _a: None, set=lambda _a, _v: None),
         http=_SealStatusHttp(),
@@ -271,7 +271,7 @@ def test_identity_revocation_falls_back_when_seal_fails(tmp_path):
     def _boom():
         raise RuntimeError("seal failed")
 
-    identity = HusshIdentityClient(
+    identity = HusshIdentityClient(environment="uat",
         profile_home=tmp_path,
         keychain=SimpleNamespace(get=lambda _a: None, set=lambda _a, _v: None),
         http=_SealStatusHttp(),

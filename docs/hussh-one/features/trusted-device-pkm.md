@@ -26,7 +26,7 @@ flowchart TD
 
 ## What it does
 
-Optionally links one Hermes profile to a Hussh One account in UAT. The user
+Optionally links one Hermes profile to a Hussh One account. The user
 approves the Mac as a trusted device in the browser, then either enters the
 existing vault passphrase, reuses an RP-compatible One passkey, or creates a
 first vault through protected macOS prompts. Hermes shows the verified account
@@ -40,7 +40,7 @@ For a Dev Mac, set `hussh_one.dev_firebase_web_api_key` in the owning profile's
 app. Hermes checks that the key belongs to the Dev Firebase project before
 starting approval or refreshing a session. A Mac linked before project isolation
 needs a same-account reconnect. Keep its local vault and files in place.
-UAT and production retain their existing configuration.
+UAT, stage and production need no key here.
 
 The direct Puppy relay reports the active context window for each matching
 loaded LM Studio instance in the sealed model catalog. The pod uses this
@@ -172,46 +172,70 @@ Disconnect revokes the server-side device, disables the native connector,
 deletes local identity, envelope, and ciphertext-replica state, and removes
 related Keychain items.
 
-A device links to one of three immutable environment bundles. UAT and
-production are the long-lived lanes; dev is an isolated disposable lane for
-owner-bound verification. The bundles are deployments of the same Firebase
-project behind different hosts, so they share the checked-in public Firebase
-client identifier and differ only in their two bases:
+A profile can link to each of four immutable environment bundles, side by
+side. Production is what everyone uses. Stage is the next production release
+before it opens, on production accounts and data. UAT is the long-lived test
+lane, and dev is an isolated disposable lane for owner-bound verification.
+Production, stage and UAT share the checked-in public Firebase client
+identifier; dev uses its own:
 
 | Environment | One web | Account/PKM API |
 | --- | --- | --- |
 | `dev` | `https://dev.one.hushh.ai` | `https://consent-protocol-aqahj4iyha-uc.a.run.app` |
-| `uat` (default) | `https://uat.one.hushh.ai` | `https://api.uat.hushh.ai` |
-| `production` | `https://one.hushh.ai` | `https://api.hushh.ai` |
+| `uat` | `https://uat.one.hushh.ai` | `https://api.uat.hushh.ai` |
+| `stage` | `https://stage.one.hussh.ai` | `https://stage.api.hussh.ai` |
+| `production` (default) | `https://one.hushh.ai` | `https://api.hushh.ai` |
 
 Any signed-in account can link a device wherever the server's trusted-device
 feature is on. There is no per-account allowlist. The person must have a
 verified email and phone, and must approve the device in the browser.
-`/hussh-one status` shows which environment this profile is connected to. To
-move to another one, run `/hussh-one disconnect confirm`, which also removes
-this Mac's local vault copy, then `/hussh-one connect <environment>`.
 
-The environment is chosen once, when the browser approval starts, and the
-choice travels with that approval: the code exchange is posted to the same API
-the approval page belongs to, and the resulting identity records
-`environment`, `api_base` and `web_base`, which every later call (device
-status, heartbeat, vault, replica sync) reads back. Three ways to choose, in
-order of precedence:
+### Several environments on one profile
 
-1. `/hussh-one connect dev` (or `connect production`, `connect prod`, `connect uat`) names it
-   for that connect. The dashboard's `POST /api/hussh-one/connect` takes the
-   same value in its `environment` field.
-2. `hussh_one.environment: production` in `config.yaml` sets the default for a
-   bare `/hussh-one connect`.
-3. Neither set means `uat`.
+Each environment keeps its own link: identity, vault envelope, lock state,
+encrypted replica, Source Library, pod pin and Keychain items. Only one is in
+use at a time. Switching clears the vault key of the one being left from
+memory and changes nothing it has stored, so switching back needs no new
+approval.
 
-Names are case-insensitive. Anything other than `dev`, `uat` and `production` is
-refused by name; custom origins are not accepted, and vault material is never
-used to select an environment. `/hussh-one reconnect` repairs the identity in
-the environment it was enrolled in and ignores any argument, because the
-device row it replaces, the vault envelope and the encrypted replica all live
-there. Moving a machine between environments is `/hussh-one disconnect
-confirm` (local custody cleanup) followed by a connect on the other one.
+| To | Command | Desktop |
+| --- | --- | --- |
+| See every link and the one in use | `/hussh-one env` | Settings, Hussh One, Advanced |
+| Use a linked environment | `/hussh-one env stage` | Use |
+| Link another environment | `/hussh-one connect stage` | Connect |
+| Remove the link in use | `/hussh-one disconnect confirm` | Disconnect |
+
+- `env` never opens a browser. For an environment that is not linked it says so
+  and leaves the current one in use.
+- `connect <environment>` opens that environment's approval. It becomes the one
+  in use when the approval completes, so an abandoned approval changes nothing.
+- A running Puppy relay closes its connection and dials the new link by itself,
+  usually within a few seconds and within 30 at most. If the owner refused or
+  revoked a link, the relay waits until that link is renewed or another
+  environment is chosen.
+- Work that was waiting for an approval when the switch happened is refused, so
+  it can never be written to a different environment.
+- The link in use also checks the others about their revocation. A device
+  revoked in one environment loses that environment's local vault copy only.
+
+The choice is stored as `hussh_one.environment` in `config.yaml`, so
+`hermes config set hussh_one.environment stage` switches as well. Blank means
+production, or the environment of a link made before there was a choice. Names
+are case-insensitive, `prod` means production, and `staging`, `stage_dark` and
+`dark` mean stage. Anything else is refused by name; custom origins are not
+accepted, and vault material is never used to select an environment.
+
+A link made before environments were kept apart stays exactly where it is and
+becomes the link of the environment it recorded. No file or Keychain item is
+moved. An older `hussh_one.environment` value that disagreed with that link only
+chose where a new connect would go, so it is ignored until you change it or pick
+an environment.
+
+New links live in `hussh-one/environments/<environment>/` inside the Hermes
+profile. The browser approval, code exchange, passkey handoff, vault and relay
+of one link all use that link's own hosts. `POST /api/hussh-one/connect` and
+`POST /api/hussh-one/environment` take the same names in `environment`.
+`/hussh-one reconnect` repairs the link in use.
 
 ## Browser-to-Hermes handoff
 
@@ -294,13 +318,14 @@ send a passphrase or recovery key to the model.
 
 | Command | Meaning |
 | --- | --- |
-| `/hussh-one connect [dev\|uat\|production]` | Choose and approve a One account in the browser on that environment (default: `hussh_one.environment`, else `uat`); never accepts an email typed in chat |
+| `/hussh-one connect [production\|stage\|uat\|dev]` | Choose and approve a One account in the browser on that environment (default: `hussh_one.environment`, else `production`); never accepts an email typed in chat |
+| `/hussh-one env [production\|stage\|uat\|dev]` | List the environments and their links, or switch to one that is already linked |
 | `/hussh-one enroll` | Resume local custody setup; passkey first when available, protected passphrase otherwise |
 | `/hussh-one status` | Show the verified email, environment, device, enrollment, lock, and sync state |
 | `/hussh-one unlock` | Open the existing Keychain-bound envelope |
 | `/hussh-one lock` | Clear the vault key and action capabilities from memory |
 | `/hussh-one disconnect` | Review what local state will be removed; makes no changes |
-| `/hussh-one disconnect confirm` | Revoke the device and delete profile, PKM replica, Source Library index, and Keychain custody |
+| `/hussh-one disconnect confirm` | Revoke the device in the environment in use and delete that link's identity, PKM replica, Source Library index, and Keychain custody |
 
 `connect` proves identity and registers the installation. `enroll` proves
 cryptographic access to the existing remote encrypted vault or creates the
@@ -314,7 +339,7 @@ configuration. Natural-language chat never initiates enrollment automatically:
 the explicit command or UI action preserves user control over the browser and
 native-password steps.
 
-If UAT authorization, Keychain storage, vault compatibility, or native
+If browser authorization, Keychain storage, vault compatibility, or native
 connector initialization fails, onboarding remains recoverable and the bridge stays
 locked. The rest of Hermes setup continues to work because this feature is
 optional.
@@ -434,4 +459,4 @@ one repairs itself without touching the others.
 
 ## Status
 
-🧪 macOS MVP, behind a server feature flag, with no per-account allowlist. UAT is the default environment.
+🧪 macOS MVP, behind a server feature flag, with no per-account allowlist. Production is the default environment.

@@ -427,7 +427,7 @@ def test_identity_disconnect_cancels_pending_browser_authorization(tmp_path: Pat
 
     keychain = Keychain()
     pending_server = PendingServer()
-    identity = HusshIdentityClient(
+    identity = HusshIdentityClient(environment="uat",
         profile_home=tmp_path / "profile",
         keychain=keychain,  # type: ignore[arg-type]
     )
@@ -497,7 +497,7 @@ def test_authorization_discards_ephemeral_handoff_key_after_exchange(
         def server_close(self) -> None:
             self.closed = True
 
-    client = HusshIdentityClient(
+    client = HusshIdentityClient(environment="uat",
         profile_home=tmp_path,
         keychain=FakeKeychain(),  # type: ignore[arg-type]
         http=FakeHttp(),  # type: ignore[arg-type]
@@ -588,7 +588,7 @@ def test_profile_lock_state_restores_keychain_bound_session_until_explicit_lock(
 
     profile = tmp_path / "profile"
     keychain = FakeKeychain()
-    dashboard_bridge = HusshVaultBridge(
+    dashboard_bridge = HusshVaultBridge(environment="uat",
         profile_home=profile,
         keychain=keychain,  # type: ignore[arg-type]
     )
@@ -618,7 +618,7 @@ def test_profile_lock_state_restores_keychain_bound_session_until_explicit_lock(
     )
     dashboard_bridge._write_lock_state(locked=False, reason="test_unlock")
 
-    mcp_bridge = HusshVaultBridge(
+    mcp_bridge = HusshVaultBridge(environment="uat",
         profile_home=profile,
         keychain=keychain,  # type: ignore[arg-type]
     )
@@ -654,7 +654,7 @@ def test_a_locked_console_keeps_the_personal_agents_vault_unless_configured(
 
     profile = tmp_path / "profile"
     keychain = FakeKeychain()
-    setup = HusshVaultBridge(
+    setup = HusshVaultBridge(environment="uat",
         profile_home=profile,
         keychain=keychain,  # type: ignore[arg-type]
         lock_with_workstation=False,
@@ -685,14 +685,14 @@ def test_a_locked_console_keeps_the_personal_agents_vault_unless_configured(
         HusshVaultBridge, "_macos_console_locked", staticmethod(lambda: True)
     )
 
-    always_on = HusshVaultBridge(
+    always_on = HusshVaultBridge(environment="uat",
         profile_home=profile,
         keychain=keychain,  # type: ignore[arg-type]
         lock_with_workstation=False,
     )
     assert always_on.require_vault_key() == vault_key
 
-    coupled = HusshVaultBridge(
+    coupled = HusshVaultBridge(environment="uat",
         profile_home=profile,
         keychain=keychain,  # type: ignore[arg-type]
         lock_with_workstation=True,
@@ -745,7 +745,7 @@ def test_source_library_device_custody_is_cached_zeroized_and_phase_latched(
             self.values.pop(account, None)
 
     keychain = FakeKeychain()
-    bridge = HusshVaultBridge(
+    bridge = HusshVaultBridge(environment="uat",
         profile_home=tmp_path / "profile",
         keychain=keychain,  # type: ignore[arg-type]
     )
@@ -847,7 +847,7 @@ def test_local_enrollment_validate_write_and_readback_smoke(tmp_path: Path) -> N
     vector = _vector()
     profile = tmp_path / "profile"
     fake_http = FakeHttp(vector)
-    bridge = HusshVaultBridge(
+    bridge = HusshVaultBridge(environment="uat",
         profile_home=profile,
         keychain=FakeKeychain(),  # type: ignore[arg-type]
         http=fake_http,  # type: ignore[arg-type]
@@ -1129,7 +1129,7 @@ def test_first_vault_creation_reuses_one_wrapper_contract_and_requires_recovery_
                 return Response(200, {"success": True})
             raise AssertionError(f"Unexpected POST {url}")
 
-    bridge = HusshVaultBridge(
+    bridge = HusshVaultBridge(environment="uat",
         profile_home=tmp_path / "profile",
         keychain=FakeKeychain(),  # type: ignore[arg-type]
         http=FakeHttp(),  # type: ignore[arg-type]
@@ -1178,7 +1178,7 @@ def memory_keychain():
 
 
 def test_first_vault_creation_does_not_persist_before_recovery_ack(tmp_path: Path, memory_keychain) -> None:
-    bridge = HusshVaultBridge(profile_home=tmp_path / "profile", keychain=memory_keychain)
+    bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path / "profile", keychain=memory_keychain)
     bridge.identity.identity_path.parent.mkdir(parents=True)
     bridge.identity.identity_path.write_text(
         json.dumps(
@@ -1225,7 +1225,7 @@ def test_first_vault_creation_reports_recoverable_failure_after_remote_persist(
                 return Response({"vaultKeyHash": kwargs.get("expected_hash", "")})
             raise AssertionError(f"Unexpected POST {url}")
 
-    bridge = HusshVaultBridge(profile_home=tmp_path / "profile", keychain=memory_keychain)
+    bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path / "profile", keychain=memory_keychain)
     bridge.identity.identity_path.parent.mkdir(parents=True)
     bridge.identity.identity_path.write_text(
         json.dumps(
@@ -1437,7 +1437,8 @@ async def test_additive_mcp_surface_keeps_the_six_tool_contract(
     class FakeBridge:
         pass
 
-    monkeypatch.setattr(mcp_server, "HusshVaultBridge", FakeBridge)
+    active_bridge = FakeBridge()
+    monkeypatch.setattr(mcp_server, "get_profile_bridge", lambda: active_bridge)
     server = mcp_server._build_server()
     tools = await server.list_tools()
     names = {tool.name for tool in tools}
@@ -1507,7 +1508,8 @@ async def test_mcp_commit_requires_explicit_confirmation(
             assert related_request_id == "fixture-review"
             return ElicitResult(action=action, content=content)
 
-    monkeypatch.setattr(mcp_server, "HusshVaultBridge", FakeBridge)
+    active_bridge = FakeBridge()
+    monkeypatch.setattr(mcp_server, "get_profile_bridge", lambda: active_bridge)
     monkeypatch.setattr(mcp_server, "PkmClient", FakePkm)
     server = mcp_server._build_server()
     context = Context(
@@ -1765,7 +1767,7 @@ def test_owner_capability_is_reused_in_memory_and_cleared_on_lock(
             raise AssertionError(f"Unexpected POST {url}")
 
     fake_http = FakeHttp()
-    bridge = HusshVaultBridge(
+    bridge = HusshVaultBridge(environment="uat",
         profile_home=tmp_path / "profile",
         keychain=SimpleNamespace(),  # type: ignore[arg-type]
         http=fake_http,  # type: ignore[arg-type]

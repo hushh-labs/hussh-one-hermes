@@ -687,50 +687,30 @@ test.skipIf(process.platform === 'win32')(
       return false
     }
 
+    const owns = (process: ReturnType<typeof spawn>, profile = 'ops', owner = OWNERSHIP_ID): Promise<boolean> =>
+      pidIsOurDashboard(ssh, process.pid, SPAWN_NONCE, launcher, '/unrelated/hermes-home', owner, profile)
+
     try {
       assert.equal(await waitForEntrypoint(child), true, 'wrapper must exec into the fake installer entrypoint')
+      assert.equal(await owns(child), true)
+      assert.equal(await owns(child, 'ops', 'fedcba9876543210fedcba9876543210'), false)
+      assert.equal(await owns(child, 'wrong-profile'), false)
+
+      // The same ps display can represent a single argument rather than actual serve flags.
+      const flattened = spawnInstaller(['--profile', 'ops', 'serve', '--isolated', backendFlags.join(' ')])
+
+      assert.equal(await waitForEntrypoint(flattened), true)
       assert.equal(
-        await pidIsOurDashboard(ssh, child.pid, SPAWN_NONCE, launcher, '/unrelated/hermes-home', OWNERSHIP_ID, 'ops'),
-        true
-      )
-      assert.equal(
-        await pidIsOurDashboard(
-          ssh,
-          child.pid,
-          SPAWN_NONCE,
-          launcher,
-          '/unrelated/hermes-home',
-          'fedcba9876543210fedcba9876543210',
-          'ops'
-        ),
-        false
-      )
-      assert.equal(
-        await pidIsOurDashboard(
-          ssh,
-          child.pid,
-          SPAWN_NONCE,
-          launcher,
-          '/unrelated/hermes-home',
-          OWNERSHIP_ID,
-          'wrong-profile'
-        ),
-        false
+        await owns(flattened),
+        false,
+        'a single argument containing the flags is not ownership evidence'
       )
 
       const misplacedIsolated = spawnInstaller(['--profile', 'ops', '--isolated', 'serve', ...backendFlags])
 
       assert.equal(await waitForEntrypoint(misplacedIsolated), true)
       assert.equal(
-        await pidIsOurDashboard(
-          ssh,
-          misplacedIsolated.pid,
-          SPAWN_NONCE,
-          launcher,
-          '/unrelated/hermes-home',
-          OWNERSHIP_ID,
-          'ops'
-        ),
+        await owns(misplacedIsolated),
         false,
         '--isolated before serve must remain foreign'
       )
@@ -747,15 +727,7 @@ test.skipIf(process.platform === 'win32')(
 
       assert.equal(await waitForEntrypoint(conflictingProfile), true)
       assert.equal(
-        await pidIsOurDashboard(
-          ssh,
-          conflictingProfile.pid,
-          SPAWN_NONCE,
-          launcher,
-          '/unrelated/hermes-home',
-          OWNERSHIP_ID,
-          'ops'
-        ),
+        await owns(conflictingProfile),
         false,
         'a duplicate conflicting profile must remain foreign'
       )
@@ -764,28 +736,12 @@ test.skipIf(process.platform === 'win32')(
 
       assert.equal(await waitForEntrypoint(serveNamedProfile), true)
       assert.equal(
-        await pidIsOurDashboard(
-          ssh,
-          serveNamedProfile.pid,
-          SPAWN_NONCE,
-          launcher,
-          '/unrelated/hermes-home',
-          OWNERSHIP_ID,
-          'serve'
-        ),
+        await owns(serveNamedProfile, 'serve'),
         true,
         'a profile named "serve" must not mask the real serve subcommand'
       )
       assert.equal(
-        await pidIsOurDashboard(
-          ssh,
-          serveNamedProfile.pid,
-          SPAWN_NONCE,
-          launcher,
-          '/unrelated/hermes-home',
-          OWNERSHIP_ID,
-          'ops'
-        ),
+        await owns(serveNamedProfile),
         false,
         'a "serve"-named profile must still match the expected profile exactly'
       )

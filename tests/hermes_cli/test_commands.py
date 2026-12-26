@@ -427,6 +427,7 @@ class TestSubcommands:
         assert SUBCOMMANDS["/hussh-one"] == [
             "connect",
             "reconnect",
+            "env",
             "enroll",
             "status",
             "unlock",

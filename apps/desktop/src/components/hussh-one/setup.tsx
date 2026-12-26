@@ -10,13 +10,28 @@ import {
   disconnectHusshOne,
   enrollHusshOneVault,
   getHusshOneStatus,
+  type HusshOneEnvironment,
+  type HusshOneEnvironmentLink,
+  type HusshOneStatus,
   lockHusshOneVault,
+  selectHusshOneEnvironment,
   unlockHusshOneVault
 } from '@/hermes'
 import { Lock, RefreshCw } from '@/lib/icons'
 import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
 
 export const HUSSH_ONE_STATUS_KEY = 'hussh-one-status'
+
+const ENVIRONMENT_LABELS: Record<HusshOneEnvironment, string> = {
+  dev: 'Dev',
+  production: 'Production',
+  stage: 'Stage',
+  uat: 'UAT'
+}
+
+function environmentLabel(environment: string): string {
+  return ENVIRONMENT_LABELS[environment as HusshOneEnvironment] ?? environment
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : 'Hussh One setup could not be completed.'
@@ -36,6 +51,76 @@ export function husshOneStatusLabel(status: Awaited<ReturnType<typeof getHusshOn
   return status.vault.unlocked ? 'Vault unlocked locally' : 'Vault locked'
 }
 
+function approvalPending(status: HusshOneStatus | undefined): boolean {
+  return (
+    status?.authorization.status === 'waiting' ||
+    Boolean(status?.environments?.some(link => link.approval === 'waiting'))
+  )
+}
+
+function linkState(link: HusshOneEnvironmentLink): string {
+  if (link.approval === 'waiting') {
+    return 'Waiting for approval…'
+  }
+
+  return link.connected ? link.account_email || 'Connected' : 'Not connected'
+}
+
+/** Each environment's own link. Switching between them never disconnects one. */
+function EnvironmentLinks({
+  connecting,
+  links,
+  onConnect,
+  onUse,
+  switching
+}: {
+  connecting: boolean
+  links: HusshOneEnvironmentLink[]
+  onConnect: (environment: HusshOneEnvironment) => void
+  onUse: (environment: HusshOneEnvironment) => void
+  switching: boolean
+}) {
+  return (
+    <details className="rounded-lg border border-(--stroke-nous) p-4">
+      <summary className="cursor-pointer text-sm font-medium">Advanced</summary>
+      <p className="mt-3 text-xs leading-5 text-muted-foreground">
+        Each Hussh One environment keeps its own link, vault and data. Switching removes nothing. Most people only need
+        Production.
+      </p>
+      <ul aria-label="Hussh One environments" className="mt-3 grid gap-1">
+        {links.map(link => {
+          const label = environmentLabel(link.environment)
+
+          return (
+            <li className="flex min-h-10 items-center justify-between gap-4" key={link.environment}>
+              <div className="min-w-0">
+                <p className="text-sm">{label}</p>
+                <p className="truncate text-xs text-muted-foreground">{linkState(link)}</p>
+              </div>
+              {link.active ? (
+                <span aria-current="true" className="shrink-0 text-xs text-muted-foreground">
+                  In use
+                </span>
+              ) : (
+                <Button
+                  aria-label={`${link.connected ? 'Use' : 'Connect'} ${label}`}
+                  disabled={link.connected ? switching : connecting || link.approval === 'waiting'}
+                  onClick={() => (link.connected ? onUse : onConnect)(link.environment)}
+                  size="sm"
+                  type="button"
+                  variant={link.connected ? 'outline' : 'ghost'}
+                >
+                  {link.connected ? 'Use' : 'Connect'}
+                </Button>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </details>
+  )
+}
+
 /**
  * The only renderer for trusted-device setup. It is mounted in first-run
  * onboarding and Settings so an upgrade never hides this security workflow.
@@ -48,19 +133,22 @@ export function HusshOneSetup({ compact = false }: { compact?: boolean }) {
   const status = useQuery({
     queryKey: statusKey,
     queryFn: getHusshOneStatus,
-    refetchInterval: query => (query.state.data?.authorization.status === 'waiting' ? 1_500 : false),
+    refetchInterval: query => (approvalPending(query.state.data) ? 1_500 : false),
     retry: false
   })
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: statusKey })
 
   const connect = useMutation({
-    mutationFn: () => connectHusshOne(),
+    mutationFn: (environment?: HusshOneEnvironment) => connectHusshOne(environment),
     onSuccess: async result => {
       await window.hermesDesktop.openExternal(result.authorization_url)
       await refresh()
     }
   })
+
+  // Reload the row states either way: a refused switch leaves the old link in use.
+  const select = useMutation({ mutationFn: selectHusshOneEnvironment, onSettled: refresh })
 
   const enroll = useMutation({
     mutationFn: () => enrollHusshOneVault(profile),
@@ -71,18 +159,17 @@ export function HusshOneSetup({ compact = false }: { compact?: boolean }) {
 
   const unlock = useMutation({ mutationFn: unlockHusshOneVault, onSettled: refresh })
   const lock = useMutation({ mutationFn: lockHusshOneVault, onSettled: refresh })
-  const disconnect = useMutation({ mutationFn: disconnectHusshOne, onSettled: refresh })
+  const disconnect = useMutation({
+    mutationFn: (environment: string) => disconnectHusshOne(environment),
+    onSettled: refresh
+  })
 
   const current = status.data
   const remoteVault = current?.onboarding?.remote_vault ?? 'unavailable'
   const pendingAuthorization = current?.authorization.status === 'waiting'
 
   const error =
-    connect.error ||
-    enroll.error ||
-    unlock.error ||
-    lock.error ||
-    disconnect.error ||
+    [connect, select, enroll, unlock, lock, disconnect].find(action => action.error)?.error ||
     (current?.authorization.status === 'error'
       ? new Error(current.authorization.error || 'Hussh One authorization failed.')
       : null)
@@ -110,7 +197,7 @@ export function HusshOneSetup({ compact = false }: { compact?: boolean }) {
             <p className="text-sm font-medium">{husshOneStatusLabel(current)}</p>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
               {current?.identity.connected
-                ? `Connected as ${current.identity.account_email || 'an account that must reconnect to verify its email'} in ${current.identity.environment.toUpperCase()}.`
+                ? `Connected as ${current.identity.account_email || 'an account that must reconnect to verify its email'} in ${environmentLabel(current.identity.environment)}.`
                 : 'Not connected to Hussh One on this Hermes profile.'}
             </p>
             {current?.vault.unlocked && (
@@ -125,7 +212,7 @@ export function HusshOneSetup({ compact = false }: { compact?: boolean }) {
           <Button
             className="mt-4"
             disabled={connect.isPending || pendingAuthorization}
-            onClick={() => connect.mutate()}
+            onClick={() => connect.mutate(undefined)}
             size="sm"
             type="button"
             variant="outline"
@@ -164,7 +251,7 @@ export function HusshOneSetup({ compact = false }: { compact?: boolean }) {
             ) : null}
             <Button
               disabled={disconnect.isPending}
-              onClick={() => disconnect.mutate()}
+              onClick={() => disconnect.mutate(current.identity.environment)}
               size="sm"
               type="button"
               variant="ghost"
@@ -176,6 +263,16 @@ export function HusshOneSetup({ compact = false }: { compact?: boolean }) {
 
         {error && <p className="mt-4 text-xs text-destructive">{errorMessage(error)}</p>}
       </div>
+
+      {!compact && current?.environments && (
+        <EnvironmentLinks
+          connecting={connect.isPending}
+          links={current.environments}
+          onConnect={environment => connect.mutate(environment)}
+          onUse={environment => select.mutate(environment)}
+          switching={select.isPending}
+        />
+      )}
     </section>
   )
 }

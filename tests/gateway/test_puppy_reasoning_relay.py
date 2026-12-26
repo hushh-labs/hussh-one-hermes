@@ -253,6 +253,9 @@ async def test_one_huge_delta_never_bursts_near_the_agents_32_frame_buffer():
 async def test_the_trace_is_capped_and_every_frame_is_bounded_while_the_answer_is_whole(
     monkeypatch,
 ):
+    # A provider that ignores the output cap is stopped sooner than this; that
+    # guard has its own tests. Here only the reasoning forwarder is measured.
+    monkeypatch.setattr(relay_mod.OutputBudget, "observe", lambda self, delta: None)
     big = "r" * 5_000
     lines = [_line({"reasoning_content": big}) for _ in range(20)]
     answer = ["a" * 3_000, "b" * 3_000]

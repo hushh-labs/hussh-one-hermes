@@ -49,6 +49,12 @@ Options:
   --no-daily-updater        With --maintainer, do not install the daily updater
   --dry-run                 Print actions without mutating the machine
   -h, --help                Show this help
+
+Puppy with LM Studio:
+  For a manual load, replace MODEL with the local model name and run
+  lms load MODEL --ttl 600 --context-length 32768
+  Bootstrap does not load or unload models. For automatic loads, set
+  HUSSH_ONE_PUPPY_LOCAL_MODEL_TTL_SECONDS to change the idle timeout in seconds.
 USAGE
 }
 

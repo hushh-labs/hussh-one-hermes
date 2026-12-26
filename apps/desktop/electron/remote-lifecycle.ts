@@ -695,16 +695,38 @@ async function pidIsOurDashboard(
     `expected_token=os.path.expanduser(${shq(ownershipId ? spawnTokenPath(ownershipId, spawnNonce) : '')})\n` +
     `expected_profile=${shq(profile)}\n` +
     `nonce=${shq(spawnNonce)}\n` +
-    'try:\n' +
-    ' raw=open(f"/proc/{pid}/cmdline","rb").read()\n' +
-    ' args=[x.decode("utf-8","surrogateescape") for x in raw.split(b"\\0") if x]\n' +
-    'except OSError:\n' +
+    // Darwin ps flattens arguments. Never infer ownership by splitting a displayed path.
+    'def darwin_argv():\n' +
+    ' import ctypes as c\n' +
+    ' mib=(c.c_int*3)(1,49,pid) # CTL_KERN, KERN_PROCARGS2\n' +
+    ' size=c.c_size_t(os.sysconf("SC_ARG_MAX"))\n' +
+    ' buf=c.create_string_buffer(size.value)\n' +
+    ' if c.CDLL(None).sysctl(mib,3,buf,c.byref(size),None,0)!=0:raise OSError\n' +
+    ' argc=c.c_int.from_buffer(buf).value\n' +
+    ' if argc<1:raise ValueError\n' +
+    ' data=buf[c.sizeof(c.c_int):size.value]\n' +
+    ' start=data.index(b"\\0")+1 # skip executable and alignment padding\n' +
+    ' while data[start]==0:start+=1\n' +
+    ' argv=[]\n' +
+    ' for _ in range(argc):\n' +
+    '  end=data.index(b"\\0",start)\n' +
+    '  argv.append(os.fsdecode(data[start:end]))\n' +
+    '  start=end+1\n' +
+    ' return argv\n' +
+    'if sys.platform=="darwin":\n' +
+    ' try:args=darwin_argv()\n' +
+    ' except (ImportError,AttributeError,OSError,ValueError,IndexError):print("FOREIGN");sys.exit(0)\n' +
+    'else:\n' +
     ' try:\n' +
-    '  line=subprocess.check_output(["ps","-ww","-o","command=","-p",str(pid)],text=True).strip()\n' +
-    ' except subprocess.CalledProcessError:\n' +
-    '  # pid already gone — a dead process is FOREIGN, not a transport error\n' +
-    '  print("FOREIGN");sys.exit(0)\n' +
-    ' args=shlex.split(line)\n' +
+    '  raw=open(f"/proc/{pid}/cmdline","rb").read()\n' +
+    '  args=[x.decode("utf-8","surrogateescape") for x in raw.split(b"\\0") if x]\n' +
+    ' except OSError:\n' +
+    '  try:\n' +
+    '   line=subprocess.check_output(["ps","-ww","-o","command=","-p",str(pid)],text=True).strip()\n' +
+    '  except subprocess.CalledProcessError:\n' +
+    '   # pid already gone — a dead process is FOREIGN, not a transport error\n' +
+    '   print("FOREIGN");sys.exit(0)\n' +
+    '  args=shlex.split(line)\n' +
     'ok=False\n' +
     'try:\n' +
     // A profile literally named "serve" puts the value token before the

@@ -27,6 +27,32 @@
 
 ---
 
+## Fork rules
+
+Use `origin/main` as the sole Hussh One trunk. Treat `upstream/main` as a
+read-only reference for stock Hermes. Root and area `AGENTS.md` instructions
+still govern engineering work.
+
+For fork behavior, only the following contracts take precedence over generic
+Hermes guidance in their own areas:
+
+- Section 5 contracts A (group routing), C (update guard), D (dashboard chat)
+  and E (model switching), plus section 6 contract F (capsule isolation).
+- The [contract table](docs/hussh-one/contracts/README.md) entries G (branding),
+  H (session resume), I (dashboard resilience), J (model picker), K (Open WebUI),
+  L (changelog), M (Source Library) and N (live model route).
+- The Hussh Consent Connector Contract in the root `AGENTS.md`.
+
+Linked operational guides, examples and historical records never override
+security boundaries or command approvals. No document grants permission to
+publish, change settings or disable approvals. If requirements conflict, stop
+and ask a Hussh One maintainer. Correct stale guidance in the same change.
+
+Human contributors must review their work and sign off their own commits
+under the Developer Certificate of Origin (DCO) using `git commit -s`.
+Credit genuine human co-authors. Never name AI tools as authors, co-authors
+or signatories, or add AI attribution trailers.
+
 ## ⚕ SYSTEM SUMMARY & METADATA
 
 ```yaml

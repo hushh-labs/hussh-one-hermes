@@ -56,7 +56,7 @@ class FakeResponse:
 
 
 def _connected_client(tmp_path: Path, *, email: str = "owner@example.com", http=None):
-    client = HusshIdentityClient(
+    client = HusshIdentityClient(environment="uat",
         profile_home=tmp_path,
         keychain=FakeKeychain(),  # type: ignore[arg-type]
         http=http,  # type: ignore[arg-type]
@@ -80,7 +80,7 @@ class TestSessionState:
     "is an enrollment stored here"."""
 
     def test_a_profile_with_no_identity_is_not_connected(self, tmp_path: Path) -> None:
-        client = HusshIdentityClient(
+        client = HusshIdentityClient(environment="uat",
             profile_home=tmp_path, keychain=FakeKeychain()  # type: ignore[arg-type]
         )
         assert client.session_state() == "not_connected"
@@ -238,7 +238,7 @@ class TestBeginOnboardingRepairPath:
     def _bridge(self, tmp_path: Path, *, email: str):
         from hermes_cli.hussh_one_pkm.bridge import HusshVaultBridge
 
-        bridge = HusshVaultBridge(profile_home=tmp_path, keychain=FakeKeychain())
+        bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=FakeKeychain())
         calls: list[dict] = []
 
         class _Identity:
@@ -309,7 +309,7 @@ class TestAnAbandonedApprovalNeverLocksTheOwnerOut:
     """
 
     def _client(self, tmp_path: Path):
-        return HusshIdentityClient(
+        return HusshIdentityClient(environment="uat",
             profile_home=tmp_path, keychain=FakeKeychain()  # type: ignore[arg-type]
         )
 
@@ -454,7 +454,7 @@ class TestReconnectKeepsTheVaultOpenable:
             write_envelope,
         )
 
-        bridge = HusshVaultBridge(profile_home=tmp_path, keychain=FakeKeychain())
+        bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=FakeKeychain())
         vault_key = os.urandom(32)
         wrapping_key = os.urandom(32)
         bridge.keychain.set(bridge._account("device-wrapping-key"), wrapping_key)
@@ -552,7 +552,7 @@ class TestSessionHealth:
     ) -> None:
         from hermes_cli.hussh_one_pkm.bridge import HusshVaultBridge
 
-        bridge = HusshVaultBridge(profile_home=tmp_path, keychain=FakeKeychain())
+        bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=FakeKeychain())
         monkeypatch.setattr(bridge.identity, "session_state", lambda: "expired")
 
         health = bridge.session_health()
@@ -568,7 +568,7 @@ class TestSessionHealth:
     ) -> None:
         from hermes_cli.hussh_one_pkm.bridge import HusshVaultBridge
 
-        bridge = HusshVaultBridge(profile_home=tmp_path, keychain=FakeKeychain())
+        bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=FakeKeychain())
         monkeypatch.setattr(bridge.identity, "session_state", lambda: "ok")
 
         health = bridge.session_health()

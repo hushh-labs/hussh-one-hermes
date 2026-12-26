@@ -38,6 +38,7 @@ from websockets.exceptions import ConnectionClosed
 
 from gateway.puppy_inference_relay import PuppyInferenceRelay, _MAX_FRAME_BYTES, _relay_tls, _reportable_model, profile_model_options
 from hermes_cli.hussh_one_pkm.client import HusshIdentityClient, HusshIdentityError
+from hermes_cli.hussh_one_pkm.environments import signed_environment
 from hermes_cli.hussh_one_pkm.keychain import KeychainInteractionRequiredError
 
 if TYPE_CHECKING:
@@ -227,6 +228,7 @@ def _pin_endpoint(
     environment: str,
     *,
     persist: bool = True,
+    state_dir: Path | None = None,
 ) -> None:
     url = str(record.get("url") or "").rstrip("/")
     if (
@@ -249,7 +251,7 @@ def _pin_endpoint(
     version = record.get("endpointVersion")
     if type(version) is not int or version < 1:
         raise DirectPodRefused("Owner pod endpoint version is invalid")
-    path = profile_home / "hussh-one" / "puppy-pod-pin.json"
+    path = (state_dir or profile_home / "hussh-one") / "puppy-pod-pin.json"
     if path.exists():
         previous = _object(json.loads(path.read_text(encoding="utf-8-sig")))
         prior_version = previous.get("endpointVersion")
@@ -426,6 +428,16 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
     headers = identity.auth_headers(non_interactive=True)
     device_public_key = identity.public_key_b64(non_interactive=True)
     check_running()
+    # Hub and pod sign the environment's own name, which for stage is
+    # production's. The pin stays with the slot that was admitted.
+    environment = signed_environment(state.environment)
+
+    def pin(*, persist: bool) -> None:
+        _pin_endpoint(
+            identity.profile_home, endpoint, environment, persist=persist,
+            state_dir=getattr(identity, "state_dir", None),
+        )
+
     endpoint = admission_response(
         "endpoint", lambda: identity.http.get(
             f"{state.api_base}/api/one/personal-agent/endpoint", headers=headers
@@ -441,7 +453,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
         {key: value for key, value in endpoint.items() if key != "signature"},
         str(endpoint.get("signature") or ""), keys,
     )
-    _pin_endpoint(identity.profile_home, endpoint, state.environment, persist=False)
+    pin(persist=False)
     issued = admission_response(
         "binding", lambda: identity.http.post(
             f"{state.api_base}/api/account/trusted-devices/{state.device_id}/pod-binding",
@@ -455,7 +467,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
         endpoint,
         user_id=state.user_id,
         device_id=state.device_id,
-        environment=state.environment,
+        environment=environment,
     )
     if binding.get("subject_public_key") != device_public_key:
         raise DirectPodRefused("Puppy binding names another device key")
@@ -463,7 +475,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
     _verify_hub_signature(binding, signature, keys)
     # Refuse an unexpected endpoint before sending a signed device proof or a
     # pod session token to it. Commit a new pin only after admission succeeds.
-    _pin_endpoint(identity.profile_home, endpoint, state.environment, persist=False)
+    pin(persist=False)
     pod = str(binding["url"]).rstrip("/")
     challenge = admission_response(
         "challenge", lambda: identity.http.post(
@@ -522,7 +534,7 @@ def _admit(identity: HusshIdentityClient, *, stopping: Callable[[], bool] = lamb
     ):
         raise DirectPodRefused("Puppy pod session has the wrong scope")
     check_running()
-    _pin_endpoint(identity.profile_home, endpoint, state.environment)
+    pin(persist=True)
     return binding, session
 
 
@@ -589,7 +601,10 @@ class PuppyDirectPodRelay:
 
     def _model_receipt_path(self) -> Path | None:
         home = getattr(self.identity, "profile_home", None)
-        return Path(home) / "hussh-one" / "puppy-model-command-receipt.json" if home else None
+        state_dir = getattr(self.identity, "state_dir", None) or (
+            Path(home) / "hussh-one" if home else None
+        )
+        return Path(state_dir) / "puppy-model-command-receipt.json" if state_dir else None
 
     def _read_model_ack(self) -> dict[str, Any] | None:
         path = self._model_receipt_path()
@@ -764,7 +779,7 @@ class PuppyDirectPodRelay:
             binding, session = self._admitted
             if (binding["user_id"] == state.user_id
                     and binding["subject_id"] == state.device_id
-                    and binding["environment"] == state.environment
+                    and binding["environment"] == signed_environment(state.environment)
                     and min(binding["expires_at_ms"], session["expiresAt"]) > time.time() * 1000 + 5000):
                 # A valid session survives a pod process restart, but sealed frames
                 # must use the current epoch. Renew at the already admitted pod;

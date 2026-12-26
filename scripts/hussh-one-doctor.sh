@@ -642,6 +642,21 @@ check_whatsapp_health() {
   fi
 }
 
+check_puppy_local_model() {
+  [[ "$DRY_RUN" != "1" ]] || return 0
+  local py messages line
+  py="$(python_bin)"
+  if [[ -z "$py" ]] || ! messages="$("$py" -B -m scripts.hussh_one_local_doctor 2>/dev/null)"; then
+    warn "Could not check LM Studio model residency and prompt logging."
+    return 0
+  fi
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then
+      warn "$line"
+    fi
+  done <<< "$messages"
+}
+
 check_vertex_profile() {
   local py
   py="$(python_bin)"
@@ -897,6 +912,7 @@ check_boot_persistence
 check_dashboard_chat
 check_open_webui_health
 check_whatsapp_health
+check_puppy_local_model
 check_vertex_profile
 check_changelog_freshness
 run_live_vertex_smoke

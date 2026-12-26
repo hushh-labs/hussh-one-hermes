@@ -219,7 +219,14 @@ def jobs_section(
 #: Hussh One, and a monitor polling every 20 seconds must not turn into a
 #: request storm; a link state does not change faster than this anyway.
 _LINK_TTL_SECONDS = 60.0
-_link_cache: dict[str, Any] = {"at": 0.0, "value": None}
+_link_cache: dict[str, Any] = {"at": 0.0, "value": None, "environment": None}
+
+
+def _active_environment() -> str:
+    from hermes_cli.hussh_one_pkm.environments import active_environment
+    from hermes_constants import get_hermes_home
+
+    return active_environment(get_hermes_home())
 
 
 def link_section(*, ttl: float = _LINK_TTL_SECONDS, now: Optional[float] = None) -> dict[str, Any]:
@@ -232,7 +239,12 @@ def link_section(*, ttl: float = _LINK_TTL_SECONDS, now: Optional[float] = None)
     """
     moment = now if now is not None else time.time()
     cached = _link_cache.get("value")
-    if cached is not None and moment - float(_link_cache.get("at") or 0.0) < ttl:
+    environment = _safe("link environment", _active_environment, None)
+    if (
+        cached is not None
+        and _link_cache.get("environment") == environment
+        and moment - float(_link_cache.get("at") or 0.0) < ttl
+    ):
         return dict(cached)
 
     def _probe() -> dict[str, Any]:
@@ -264,6 +276,7 @@ def link_section(*, ttl: float = _LINK_TTL_SECONDS, now: Optional[float] = None)
     if value:
         _link_cache["at"] = moment
         _link_cache["value"] = value
+        _link_cache["environment"] = environment
     return dict(value)
 
 

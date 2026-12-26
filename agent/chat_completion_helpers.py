@@ -32,6 +32,7 @@ from agent.error_classifier import (
     _extract_status_code)
 from agent.sdk_transform_bypass import bypass_chat_sdk_request_transform
 from agent.errors import EmptyStreamError
+from agent.puppy_local_runtime import _acquire_local_for_agent, _local_inference_priority
 from agent.chat_completion_local import _streams_llamacpp, stale_giveup
 from agent.chat_completion_headers import _chat_completion_capturing_headers
 from agent.chat_completion_stream_monitor import StreamingWaitMonitor, StreamLifetimeExceeded
@@ -1008,65 +1009,6 @@ def _local_runtime_for_agent(agent, api_kwargs: dict):
         return None
 
 
-def _local_inference_priority(agent) -> str:
-    """Classify local work so interactive turns can pass queued cron work."""
-    platform = str(getattr(agent, "platform", "") or "").strip().lower()
-    session_id = str(getattr(agent, "session_id", "") or "").strip().lower()
-    origin = str(getattr(agent, "_memory_write_origin", "") or "").strip().lower()
-    if (
-        platform in {"cron", "scheduler", "watchdog"}
-        or session_id.startswith("cron_")
-        or origin == "background_review"
-    ):
-        return "background"
-    return "interactive"
-
-
-def _acquire_local_for_agent(agent, runtime, model, *, attempt_cancel_check=None):
-    """Wait visibly and interruptibly within the current turn's deadline."""
-    priority = _local_inference_priority(agent)
-    waiting = False
-    queued_at = time.monotonic()
-
-    def emit(message):
-        callback = getattr(agent, "status_callback", None)
-        if callable(callback):
-            try:
-                callback("lifecycle", message)
-            except Exception:
-                logger.debug("local admission status callback failed", exc_info=True)
-
-    def check_cancel():
-        if attempt_cancel_check is not None:
-            attempt_cancel_check()
-        _check_local_attempt_deadline(agent)
-        if getattr(agent, "_interrupt_requested", False):
-            raise InterruptedError("Local inference wait cancelled")
-
-    def notify_wait():
-        nonlocal waiting
-        if waiting:
-            return
-        waiting = True
-        emit("Waiting for local inference to finish; your turn is queued.")
-
-    wait = 0.25
-    if priority == "interactive":
-        budget = getattr(agent, "run_budget_seconds", None)
-        started = getattr(agent, "_run_budget_started_at", None)
-        wait = max(0.0, float(budget) - (time.time() - float(started))) if budget and started else 300.0
-    try:
-        lease = runtime.acquire(model, wait=wait, priority=priority, check_cancel=check_cancel, on_wait=notify_wait)
-    except BaseException:
-        if waiting:
-            emit("Local inference wait ended without starting a request.")
-        raise
-    if waiting:
-        emit("Local inference is available; resuming your turn.")
-        logger.info("local_admission phase=resumed priority=%s queued_seconds=%.3f", priority, time.monotonic() - queued_at)
-    return lease
-
-
 def _local_attempt_metadata(agent, api_kwargs: dict, model: str) -> dict[str, Any]:
     """Build bounded, non-sensitive coordinates for the local attempt ledger."""
     is_responses = getattr(agent, "api_mode", "") == "codex_responses"
@@ -1138,6 +1080,20 @@ def _dispatch_nonstreaming_api_request_unchecked(agent, api_kwargs: dict, *, mak
 
 
 def _dispatch_nonstreaming_api_request(agent, api_kwargs: dict, *, make_client, attempt_cancel_check=None):
+    from agent.puppy_local_runtime import guarded_request
+
+    with guarded_request(agent, api_kwargs, background=_local_inference_priority(agent) == "background") as request:
+        def factory(*args, **kwargs):
+            client = make_client(*args, **kwargs)
+            return request.bind(client, request.payload) if request else client
+
+        return _dispatch_admitted_request(
+            agent, request.payload if request else api_kwargs, make_client=factory,
+            attempt_cancel_check=attempt_cancel_check,
+        )
+
+
+def _dispatch_admitted_request(agent, api_kwargs: dict, *, make_client, attempt_cancel_check=None):
     """Dispatch one request under local readiness and admission guards."""
     runtime = _local_runtime_for_agent(agent, api_kwargs)
     if runtime is None:
@@ -3285,6 +3241,9 @@ class _StreamingCall(StreamingWaitMonitor):
 
     def _take_chunk(self, diag, chunk, llamacpp: bool) -> bool:
         """Count a real chunk; a llama-server prompt-progress chunk (True) is liveness, no first token."""
+        guard = getattr(self, "_local_guard", None)
+        if guard is not None:
+            guard.observe(chunk)
         progress = prompt_progress(chunk) if llamacpp else None
         if progress is None:
             self._count_chunk(diag, chunk)
@@ -3404,6 +3363,9 @@ class _StreamingCall(StreamingWaitMonitor):
                 )
             request_client = self._attempt_request_client = self.clients.set_client(
                 self.agent._create_request_openai_client(reason="chat_completion_stream_request", api_kwargs=stream_kwargs))
+            guard = getattr(self, "_local_guard", None)
+            if guard is not None:
+                guard.bind(request_client, stream_kwargs)
             self.last_chunk_time["t"] = time.time()
             notice = local_prefill_wait_notice(self.agent, stream_kwargs)
             if notice:
@@ -4194,7 +4156,20 @@ class _StreamingCall(StreamingWaitMonitor):
 
     def _call_wire(self, stream_attempt_id: int):
         if self.agent.api_mode != "anthropic_messages":
-            return self._call_chat_completions(stream_attempt_id)
+            from agent.puppy_local_runtime import guarded_request
+
+            original = self.api_kwargs
+            background = _local_inference_priority(self.agent) == "background"
+            with guarded_request(self.agent, original, background=background) as guard:
+                self._local_guard = guard
+                try:
+                    self.api_kwargs = guard.payload if guard else original
+                    return self._call_chat_completions(stream_attempt_id)
+                finally:
+                    self.api_kwargs = original
+                    self._local_guard = None
+                    if guard is not None:
+                        self._close_managed_stream()
         # Per-request client so the watchdog aborts its socket, not the shared one.
         request_client = self.clients.set_client(
             self.agent._create_request_anthropic_client(reason="anthropic_stream_request"), kind="anthropic_messages")
@@ -4223,6 +4198,10 @@ class _StreamingCall(StreamingWaitMonitor):
                 except Exception as e:
                     self._released_attempt = stream_attempt_id  # unwound: kills during the backoff are not wedge kills
                     self._close_managed_stream()
+                    from agent.puppy_local_runtime import LOCAL_FAILURES
+                    if isinstance(e, LOCAL_FAILURES):
+                        self.result["error"] = e
+                        return
                     if not self._handle_stream_error(e, _stream_attempt, _max_stream_retries):
                         return
                     if self._route_switched_under_request():

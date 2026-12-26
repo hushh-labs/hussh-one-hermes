@@ -28,6 +28,7 @@ from gateway.puppy_direct_pod import (
     _verify_hub_signature,
     _json_response,
 )
+from tests.waiting import async_wait_until
 
 
 POD_PUBLIC = "B6N8vBQgk8i3VdwbEOhstCY3StFqqFPtC9/AsrhtHHw="
@@ -816,24 +817,129 @@ async def test_profile_relay_is_single_instance_and_releases_transport_and_lock_
         assert not lock.exists()
 
 
+def _link(home, environment, device_id):
+    from hermes_cli.hussh_one_pkm.client import HusshIdentityClient, IdentityState
+    from hermes_cli.hussh_one_pkm.environments import ENVIRONMENTS
+
+    client = HusshIdentityClient(profile_home=home, http=object(), environment=environment)
+    api_base, web_base = ENVIRONMENTS[environment]
+    client.identity_path.parent.mkdir(parents=True, exist_ok=True)
+    client.identity_path.write_text(json.dumps(IdentityState(
+        user_id="fixture-owner", device_id=device_id, profile_id=client.profile_id,
+        account_email="owner@example.com", api_base=api_base, web_base=web_base,
+        environment=environment,
+    ).to_json()), encoding="utf-8")
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("refusal", [DirectPodRefused, HusshIdentityError])
-async def test_profile_relay_self_disables_after_terminal_owner_refusal(
+async def test_profile_relay_waits_for_the_owner_after_a_refusal(
     relay_service_profile, monkeypatch, refusal,
 ):
-    from gateway.puppy_direct_service import run_profile_direct_relay
-    from hermes_cli.hussh_one_pkm.client import HusshIdentityClient
+    import asyncio
+    from gateway import puppy_direct_service as service
+    from gateway.status import _get_scope_lock_path
 
-    monkeypatch.setattr(HusshIdentityClient, "read_state", lambda self: SimpleNamespace(environment="dev"))
+    home, _ = relay_service_profile
+    home = home.resolve()
+    monkeypatch.setattr(service, "_SELECTION_POLL_SECONDS", 0.01)
+    _link(home, "production", "device-refused")
+    served, checks = [], {"count": 0}
+    read_selection = service._selection
+
+    def counted(profile):
+        # Counts only after the refusal, so it proves the relay looked again.
+        checks["count"] += bool(served)
+        return read_selection(profile)
+
+    monkeypatch.setattr(service, "_selection", counted)
 
     async def serve(relay):
-        raise refusal("fixture refusal")
+        served.append(relay.identity.read_state().device_id)
+        if served[-1] == "device-refused":
+            raise refusal("fixture refusal")
+        await asyncio.Event().wait()
 
     monkeypatch.setattr(PuppyDirectPodRelay, "serve", serve)
-    # Clean return is the existing gateway supervisor's self-disable contract.
-    await run_profile_direct_relay()
     with pytest.raises(refusal):
-        await run_profile_direct_relay(supervised=False)
+        await service.run_profile_direct_relay(supervised=False)
+    served.clear()
+    checks["count"] = 0
+
+    task = asyncio.create_task(service.run_profile_direct_relay())
+    try:
+        await async_wait_until(lambda: served)
+        await async_wait_until(lambda: checks["count"] > 5)
+        # The refused link is never retried as it stands, and holds no lock.
+        assert served == ["device-refused"]
+        assert not _get_scope_lock_path("puppy-direct-relay", str(home)).exists()
+        # Linking this computer again is the owner's answer.
+        _link(home, "production", "device-relinked")
+        await async_wait_until(lambda: len(served) == 2)
+        assert served[-1] == "device-relinked"
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("supervised", [True, False])
+async def test_profile_relay_moves_to_the_environment_the_owner_switches_to(
+    relay_service_profile, monkeypatch, supervised,
+):
+    import asyncio
+    from gateway import puppy_direct_service as service
+    from gateway.status import _get_scope_lock_path
+    from hermes_cli.hussh_one_pkm.environments import select_environment
+
+    home, _ = relay_service_profile
+    home = home.resolve()
+    monkeypatch.setattr(service, "_SELECTION_POLL_SECONDS", 0.01)
+    for environment in ("production", "stage", "uat"):
+        _link(home, environment, f"device-{environment}")
+    lock = _get_scope_lock_path("puppy-direct-relay", str(home))
+    serving, closed = [], []
+
+    async def serve(relay):
+        assert len(serving) == len(closed), "two relays must never overlap"
+        state = relay.identity.read_state()
+        serving.append((state.environment, state.device_id, state.api_base))
+        assert lock.exists()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await asyncio.sleep(0)  # Cleanup that yields must still finish first.
+            assert not relay.identity.http.is_closed
+            closed.append(state.environment)
+
+    monkeypatch.setattr(PuppyDirectPodRelay, "serve", serve)
+    task = asyncio.create_task(service.run_profile_direct_relay(supervised=supervised))
+    try:
+        for count, environment in enumerate(("production", "uat", "stage", "production"), 1):
+            if count > 1:
+                select_environment(home, environment)
+            await async_wait_until(lambda: len(serving) == count)
+            assert serving[-1][:2] == (environment, f"device-{environment}")
+        assert serving[1][2] == "https://api.uat.hushh.ai"
+        assert serving[2][2] == "https://stage.api.hussh.ai"
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert not lock.exists()
+
+
+def test_a_stage_pod_is_verified_under_the_name_its_hub_signs(tmp_path):
+    from hermes_cli.hussh_one_pkm.environments import signed_environment
+
+    record = {**_endpoint(), "url": "https://edge.example/u/owner-1", "environment": "production"}
+    slot = tmp_path / "hussh-one" / "environments" / "stage"
+    _pin_endpoint(tmp_path, record, signed_environment("stage"), state_dir=slot)
+    assert json.loads((slot / "puppy-pod-pin.json").read_text())["environment"] == "production"
+    assert not (tmp_path / "hussh-one" / "puppy-pod-pin.json").exists()
+    with pytest.raises(DirectPodRefused):
+        _pin_endpoint(tmp_path, record, signed_environment("uat"), state_dir=slot)
 
 
 @pytest.mark.asyncio

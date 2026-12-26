@@ -127,20 +127,21 @@ def test_a_read_on_the_writer_is_counted(tmp_path, monkeypatch):
         holder.close()
 
 
-def test_the_stats_line_waits_one_window_after_the_first_read(tmp_path, monkeypatch, caplog):
+def test_idle_read_stats_stay_at_debug_after_the_first_window(tmp_path, monkeypatch, caplog):
     """A file's first reads log nothing; the cumulative line comes once a window has passed while reads happen."""
     clock = [5000.0]
     monkeypatch.setattr(readpool.time, "monotonic", lambda: clock[0], raising=False)
     holder = StoreHolder(tmp_path / "state.db")
     create_session(holder, "s1", "cli", model="m")
     try:
-        with caplog.at_level(logging.INFO, logger="hermes_state"):
+        with caplog.at_level(logging.DEBUG, logger="hermes_state"):
             get_session(holder, "s1")
             assert not [r for r in caplog.records if "read pool stats" in r.getMessage()]
             clock[0] += readpool._POOL_EXHAUSTION_WARN_INTERVAL_S + 1
             get_session(holder, "s1")
         lines = [r.getMessage() for r in caplog.records if "read pool stats" in r.getMessage()]
         assert len(lines) == 1 and "reads=" in lines[0], lines
+        assert [r.levelno for r in caplog.records if "read pool stats" in r.getMessage()] == [logging.DEBUG]
     finally:
         holder.close()
 
@@ -218,3 +219,20 @@ def test_a_window_of_writer_reads_still_logs_its_stats_line(tmp_path, monkeypatc
         assert len(lines) == 1 and "writer_reads=1" in lines[0], lines
     finally:
         holder.close()
+
+
+def test_pooled_reads_only_report_new_waits_at_info(monkeypatch, caplog):
+    clock = [5000.0]
+    monkeypatch.setattr(readpool.time, "monotonic", lambda: clock[0])
+    budget = readpool._PathReadBudget()
+    with caplog.at_level(logging.INFO, logger="hermes_state"):
+        for waited in (False, True, False, True):
+            if waited:
+                budget.note_wait(0.1, served=True)
+            clock[0] += readpool._POOL_EXHAUSTION_WARN_INTERVAL_S + 1
+            budget.note_borrow()
+            budget.note_return()
+    lines = [r.getMessage() for r in caplog.records if "read pool stats" in r.getMessage()]
+    assert len(lines) == 2
+    assert "reads=2" in lines[0] and "waits=1" in lines[0]
+    assert "reads=4" in lines[1] and "waits=2" in lines[1]

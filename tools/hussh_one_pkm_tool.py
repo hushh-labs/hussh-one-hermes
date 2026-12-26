@@ -8,6 +8,7 @@ from __future__ import annotations
 from hermes_constants import get_hermes_home
 
 from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
+from hermes_cli.hussh_one_pkm.environments import connector_enrolled
 from hermes_cli.hussh_one_pkm.pkm import PkmClient
 from hermes_cli.hussh_one_pkm.service import HusshPkmWriteService
 from approval.gate import request_fresh_action_consent
@@ -16,10 +17,7 @@ from tools.registry import registry, tool_error, tool_result
 
 def _connector_enrolled() -> bool:
     """Side-effect-free availability check; never touches Keychain or network."""
-    root = get_hermes_home() / "hussh-one"
-    return (root / "identity.json").is_file() and (
-        root / "vault-envelope.json"
-    ).is_file()
+    return connector_enrolled(get_hermes_home())
 
 
 def save_to_pkm(args, **_kwargs) -> str:

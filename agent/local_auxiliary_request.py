@@ -32,6 +32,14 @@ class LocalAuxiliaryRequest:
             raise AuxiliaryExplicitCancellation()
 
     def run(self, request: dict, create: Callable[[Any, dict], Any]) -> Any:
+        from types import SimpleNamespace
+        from agent.puppy_local_runtime import guarded_request
+
+        route = SimpleNamespace(base_url=str(self.shared.base_url), provider="local")
+        with guarded_request(route, request, background=self.priority == "background") as guard:
+            return self._run_owned(guard.payload if guard else request, create, guard)
+
+    def _run_owned(self, request, create, guard):
         from agent.process_bootstrap import build_keepalive_http_client
         lease = None
         owned = None
@@ -54,6 +62,8 @@ class LocalAuxiliaryRequest:
                 self._client = owned
             self._check()
             logger.info("local_auxiliary request=%s phase=running", self.request_id)
+            if guard is not None:
+                guard.bind(owned, request)
             return create(owned, request)
         finally:
             # Only this request worker closes descriptors and releases capacity.

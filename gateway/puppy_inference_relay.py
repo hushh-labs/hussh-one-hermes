@@ -37,6 +37,8 @@ import certifi
 import httpx
 from websockets.asyncio.client import connect
 
+from agent.puppy_local_budget import LocalContextError, bound_local_request
+from agent.puppy_local_runtime import LocalModelBusyError, OutputBudget, local_slot, ttl_seconds
 from gateway.puppy_reasoning_relay import ReasoningForwarder, reasoning_delta
 
 logger = logging.getLogger(__name__)
@@ -649,7 +651,7 @@ class PuppyInferenceRelay:
         }
         if self._formats.get(payload["model"]) in {"mlx", "gguf"}:
             # Applies to LM Studio JIT loads. Never issue a warmup generation.
-            payload["ttl"] = _STUDIO_IDLE_SECONDS
+            payload["ttl"] = min(600, ttl_seconds(default=_STUDIO_IDLE_SECONDS))
         tools = _tools(request)
         allowed = [
             str(name)
@@ -811,6 +813,22 @@ class PuppyInferenceRelay:
         request_id = str(request.get("requestId") or "")
         if not request_id:
             return
+        from hermes_cli.hussh_one_routing.local_runtime import LocalModelOverloaded
+
+        try:
+            # Hold the endpoint slot through cancellation cleanup and MLX drain.
+            with local_slot(self.model_url, background=False):
+                await self._infer_local(request, request_id, websocket)
+            return
+        except (LocalModelBusyError, LocalModelOverloaded):
+            code = "LOCAL_MODEL_OVERLOADED"
+        except LocalContextError:
+            code = "LOCAL_CONTEXT_LIMIT"
+        await websocket.send(json.dumps({
+            "type": "inference.error", "requestId": request_id, "code": code,
+        }))
+
+    async def _infer_local(self, request: dict[str, Any], request_id: str, websocket: Any) -> None:
         started = time.monotonic()
         loop = asyncio.get_running_loop()
         first_data_started = loop.time()
@@ -821,6 +839,8 @@ class PuppyInferenceRelay:
         if prepared is None:
             return
         selected_model, payload = prepared
+        payload = bound_local_request(payload, background=False)
+        output = OutputBudget(payload)
         model_format = self._formats.get(selected_model)
         headers = (
             {"Authorization": f"Bearer {self.model_api_key}"}
@@ -829,23 +849,10 @@ class PuppyInferenceRelay:
         )
         calls: dict[int, dict[str, Any]] = {}
         observed_model = ""
-        lease = None
         data_deadline: asyncio.Timeout | None = None
         # Display-only reasoning, forwarded only when the model streams some.
         reasoning = ReasoningForwarder(websocket.send, request_id)
-        from hermes_cli.hussh_one_routing.local_runtime import LocalModelOverloaded
-
-        try:
-            lease = await self._admit(selected_model)
-        except LocalModelOverloaded:
-            await websocket.send(
-                json.dumps({
-                    "type": "inference.error",
-                    "requestId": request_id,
-                    "code": "LOCAL_MODEL_OVERLOADED",
-                })
-            )
-            return
+        lease = await self._admit(selected_model)
         try:
             first_data_timeout = max(self.model_timeout, _FIRST_MODEL_DATA_TIMEOUT_SECONDS)
             first_data_deadline = min(first_data_started + first_data_timeout, hard_stop)
@@ -873,6 +880,7 @@ class PuppyInferenceRelay:
                         except json.JSONDecodeError:
                             continue
                         delta, finished = _stream_delta(chunk)
+                        output.observe(delta)
                         observed_model = _completion_model(chunk, selected_model) or observed_model
                         thought = reasoning_delta(delta)
                         text = delta.get("content")
@@ -934,7 +942,7 @@ class PuppyInferenceRelay:
                 round((time.monotonic() - started) * 1000), local_events,
                 reasoning.frames,
             )
-        except Exception as exc:  # do not disclose local endpoint or credentials
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError, TypeError, LookupError) as exc:
             logger.warning(
                 "puppy_inference.failed elapsed_ms=%s reason=%s",
                 round((time.monotonic() - started) * 1000), type(exc).__name__,
@@ -956,8 +964,7 @@ class PuppyInferenceRelay:
                 })
             )
         finally:
-            if lease is not None:
-                lease.release()
+            lease.release()
 
     async def _receive_inference(self, websocket: Any) -> None:
         """Read control frames while one local-model turn is in flight."""

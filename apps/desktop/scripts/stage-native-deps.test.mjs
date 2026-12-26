@@ -75,7 +75,9 @@ test('a missing Linux HUD toolchain leaves no empty package directories', () => 
     const distDir = join(tmp, 'dist')
     assert.equal(buildHudModifierMonitor({ source: join(tmp, 'missing-source'), distDir, platform: 'linux', arch: 'x64' }), null)
     assert.equal(existsSync(join(distDir, 'native')), false)
-    assert.match(warnings.join('\n'), /desktop packaging continues/)
+    // A cross-build refuses the host compiler before probing for Linux headers.
+    const nativeLinux = process.platform === 'linux' && process.arch === 'x64'
+    assert.match(warnings.join('\n'), nativeLinux ? /desktop packaging continues/ : /linux-x64 needs a native build/)
   } finally {
     console.warn = originalWarn
     fs.rmSync(tmp, { recursive: true, force: true })
