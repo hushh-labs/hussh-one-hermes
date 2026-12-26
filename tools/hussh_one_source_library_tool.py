@@ -9,6 +9,7 @@ from hermes_constants import get_hermes_home
 from utils import is_truthy_value
 
 from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
+from hermes_cli.hussh_one_pkm.environments import connector_enrolled
 from hermes_cli.hussh_one_source_library.contracts import ReadLimits, ScanLimits
 from hermes_cli.hussh_one_source_library.operations import SourceLibraryOperationService
 from hermes_cli.hussh_one_source_library.pkm_service import SourceLibraryPkmService
@@ -46,10 +47,7 @@ def _source_library_feature_enabled() -> bool:
 
 
 def _connector_enrolled() -> bool:
-    root = get_hermes_home() / "hussh-one"
-    return (root / "identity.json").is_file() and (
-        root / "vault-envelope.json"
-    ).is_file()
+    return connector_enrolled(get_hermes_home())
 
 
 def _vault_unlocked() -> bool:

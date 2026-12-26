@@ -77,11 +77,17 @@ select a **Hussh One Vertex ADC** model; a manual key entry is neither needed
 nor valid. If VS Code asks for one, it has retained stale endpoint metadata —
 reload the window (or restart VS Code) rather than leaving the field blank.
 
-### VS Code Insiders compatibility mode
+The shim answers only editor and command-line clients on this machine: `Host`
+must be `127.0.0.1`, `localhost` or `[::1]`, and a request with an `Origin`
+header, or a `Sec-Fetch-Site` other than `none`, gets a `403`.
 
-Some Insiders builds have registered a valid `customendpoint` configuration but
-still dropped its provider `apiKey` from requests. For that specific upstream
-defect, run setup with `--allow-unauthenticated-loopback`. The shim then accepts
+VS Code can send its stored provider key blank after a reload. Each model entry
+therefore also carries the key in `requestHeaders`, the field VS Code sends as
+written.
+
+### Compatibility mode
+
+If a client still cannot send the key, run setup with `--allow-unauthenticated-loopback`. The shim then accepts
 only **headerless or blank-`Bearer`** requests received directly on its
 `127.0.0.1` listener and adds the real key only for its private LiteLLM hop.
 Wrong or non-empty malformed supplied keys still fail. This is an opt-in compatibility mode, not the default: any
@@ -179,8 +185,9 @@ Materialized into `~/.hermes/` at install time:
 | Path | Notes |
 |------|-------|
 | `~/.hermes/scripts/litellm_auth_shim.py` | copy of the repo shim |
-| `~/.hermes/scripts/start_litellm_proxy.sh` | launcher, carries the master key, `chmod 700` |
-| `~/.hermes/scripts/start_litellm_shim.sh` | launcher, reads key from the proxy launcher, `chmod 700` |
+| `~/.hermes/litellm-master-key` | generated local key, `chmod 600` |
+| `~/.hermes/scripts/start_litellm_proxy.sh` | launcher, reads the key file, `chmod 700` |
+| `~/.hermes/scripts/start_litellm_shim.sh` | launcher, reads the key file, `chmod 700` |
 | `~/.hermes/litellm-proxy-config.yaml` | proxy config with your project, `chmod 600` |
 | `~/.hermes/litellm-venv/` | isolated venv with `litellm[proxy]` + `google-cloud-aiplatform` |
 | VS Code `chatLanguageModels.json` | "Hussh One Vertex ADC" endpoint → `:8644` |
@@ -462,7 +469,7 @@ optional per machine.
 ## Manual verification
 
 ```bash
-KEY=$(grep -o 'LITELLM_MASTER_KEY="[^"]*"' ~/.hermes/scripts/start_litellm_proxy.sh | cut -d'"' -f2)
+KEY=$(cat ~/.hermes/litellm-master-key)
 
 # no auth -> 401
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8644/v1/models

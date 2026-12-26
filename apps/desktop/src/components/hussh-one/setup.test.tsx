@@ -14,15 +14,17 @@ const disconnectHusshOne = vi.fn()
 const enrollHusshOneVault = vi.fn()
 const getHusshOneStatus = vi.fn()
 const lockHusshOneVault = vi.fn()
+const selectHusshOneEnvironment = vi.fn()
 const setApiRequestProfile = vi.hoisted(() => vi.fn())
 const unlockHusshOneVault = vi.fn()
 
 vi.mock('@/hermes', () => ({
-  connectHusshOne: () => connectHusshOne(),
-  disconnectHusshOne: () => disconnectHusshOne(),
+  connectHusshOne: (environment?: string) => connectHusshOne(environment),
+  disconnectHusshOne: (environment?: string) => disconnectHusshOne(environment),
   enrollHusshOneVault: (profile?: string | null) => enrollHusshOneVault(profile),
   getHusshOneStatus: () => getHusshOneStatus(),
   lockHusshOneVault: () => lockHusshOneVault(),
+  selectHusshOneEnvironment: (environment: string) => selectHusshOneEnvironment(environment),
   setApiRequestProfile: (...args: unknown[]) => setApiRequestProfile(...args),
   unlockHusshOneVault: () => unlockHusshOneVault()
 }))
@@ -88,7 +90,7 @@ describe('HusshOneSetup', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Disconnect' }))
 
-    await waitFor(() => expect(disconnectHusshOne).toHaveBeenCalledOnce())
+    await waitFor(() => expect(disconnectHusshOne).toHaveBeenCalledWith('uat'))
   })
 
   it('shows the verified account and first-vault action after browser approval', async () => {
@@ -103,6 +105,72 @@ describe('HusshOneSetup', () => {
     expect(await screen.findByText('Create your vault')).toBeTruthy()
     expect(screen.getByText(/Connected as owner@example.com/)).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Create vault and secure this device' })).toBeTruthy()
+  })
+
+  describe('environments', () => {
+    const link = { account_email: null, active: false, approval: null, connected: false, vault_enrolled: false }
+
+    const sideBySide = {
+      ...disconnected,
+      environments: [
+        { ...link, environment: 'production' as const },
+        { ...link, account_email: 'stage@example.com', connected: true, environment: 'stage' as const },
+        { ...link, account_email: 'uat@example.com', active: true, connected: true, environment: 'uat' as const },
+        { ...link, environment: 'dev' as const }
+      ],
+      identity: { ...disconnected.identity, account_email: 'uat@example.com', connected: true }
+    }
+
+    it('shows every link and switches to one without disconnecting another', async () => {
+      getHusshOneStatus.mockResolvedValue(sideBySide)
+      selectHusshOneEnvironment.mockResolvedValue({ environment: 'stage', environments: [] })
+      renderSetup()
+
+      const list = await screen.findByRole('list', { name: 'Hussh One environments', hidden: true })
+      expect(Array.from(list.children, row => row.querySelector('p')?.textContent)).toEqual([
+        'Production',
+        'Stage',
+        'UAT',
+        'Dev'
+      ])
+      expect(screen.queryByRole('button', { name: 'Use UAT', hidden: true })).toBeNull()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Use Stage', hidden: true }))
+
+      await waitFor(() => expect(selectHusshOneEnvironment).toHaveBeenCalledWith('stage'))
+      await waitFor(() => expect(getHusshOneStatus).toHaveBeenCalledTimes(2))
+      expect(disconnectHusshOne).not.toHaveBeenCalled()
+    })
+
+    it('connects an unlinked environment by name', async () => {
+      const openExternal = vi.fn().mockResolvedValue(undefined)
+      vi.stubGlobal('hermesDesktop', { openExternal })
+      getHusshOneStatus.mockResolvedValue(sideBySide)
+      renderSetup()
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Connect Production', hidden: true }))
+
+      await waitFor(() => expect(connectHusshOne).toHaveBeenCalledWith('production'))
+      await waitFor(() => expect(openExternal).toHaveBeenCalledWith('https://example.test/connect'))
+      vi.unstubAllGlobals()
+    })
+
+    it('says why a switch was refused', async () => {
+      getHusshOneStatus.mockResolvedValue(sideBySide)
+      selectHusshOneEnvironment.mockRejectedValue(new Error('Connect it first.'))
+      renderSetup()
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Use Stage', hidden: true }))
+
+      expect(await screen.findByText('Connect it first.')).toBeTruthy()
+    })
+
+    it('stays out of the way when the gateway does not report environments', async () => {
+      renderSetup()
+
+      await screen.findByText('Not connected')
+      expect(screen.queryByText('Advanced')).toBeNull()
+    })
   })
 
   it('does not call a dashboard-unlocked vault ready for chat PKM writes', () => {

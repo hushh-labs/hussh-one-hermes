@@ -20,7 +20,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from .bridge import HusshVaultBridge
+from .bridge import HusshVaultBridge, get_profile_bridge
 from .pkm import PkmClient, PkmProposal
 
 try:
@@ -94,9 +94,21 @@ def _build_server():
             "The Hussh One bridge requires the Hermes MCP extra."
         ) from exc
 
-    bridge = HusshVaultBridge()
-    pkm = PkmClient(bridge)
-    proposals = ProposalStore()
+    # This server outlives an environment switch, so it asks for the active
+    # bridge each time. A change of bridge drops every pending proposal: a
+    # write approved against one environment must never land in another.
+    session: dict[str, Any] = {"bridge": None, "pkm": None, "proposals": None}
+    session_lock = threading.Lock()
+
+    def active() -> tuple[HusshVaultBridge, PkmClient, ProposalStore]:
+        current = get_profile_bridge()
+        with session_lock:
+            if session["bridge"] is not current:
+                session.update(
+                    bridge=current, pkm=PkmClient(current), proposals=ProposalStore()
+                )
+            return session["bridge"], session["pkm"], session["proposals"]
+
     mcp = MCPServer(
         "hussh-one-pkm",
         instructions=(
@@ -116,7 +128,7 @@ def _build_server():
         ),
     )
     def identity_status() -> dict[str, Any]:
-        return bridge.identity_status()
+        return active()[0].identity_status()
 
     @mcp.tool(
         name="hussh_vault_status",
@@ -126,7 +138,7 @@ def _build_server():
         ),
     )
     def vault_status() -> dict[str, Any]:
-        return bridge.vault_status()
+        return active()[0].vault_status()
 
     @mcp.tool(
         name="hussh_pkm_request_scope",
@@ -176,6 +188,7 @@ def _build_server():
         merge_patch: dict[str, Any],
         summary: str,
     ) -> dict[str, Any]:
+        bridge, pkm, proposals = active()
         bridge.require_vault_key()
         proposal = pkm.propose(
             domain=domain,
@@ -195,6 +208,7 @@ def _build_server():
         ),
     )
     async def commit_write(proposal_id: str, ctx: Context) -> dict[str, Any]:
+        _, pkm, proposals = active()
         try:
             proposal = proposals.take(proposal_id)
         except ValueError as exc:
@@ -227,7 +241,7 @@ def _build_server():
         ),
     )
     def vault_lock() -> dict[str, Any]:
-        return bridge.lock()
+        return active()[0].lock()
 
     return mcp
 

@@ -129,8 +129,14 @@ class SourceLibraryIndexError(RuntimeError):
 
 
 class SourceLibraryIndexStore:
-    def __init__(self, profile_home: Path, crypto: SourcePlaneCrypto) -> None:
-        self.root = profile_home / "hussh-one" / "source-library"
+    def __init__(
+        self,
+        profile_home: Path,
+        crypto: SourcePlaneCrypto,
+        *,
+        state_dir: Path | None = None,
+    ) -> None:
+        self.root = (state_dir or profile_home / "hussh-one") / "source-library"
         self.path = self.root / "source-library.db"
         self.crypto = crypto
         self._lock = threading.RLock()

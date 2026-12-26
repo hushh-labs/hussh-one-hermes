@@ -52,8 +52,14 @@ class SourceLibraryService:
             user_id=state.user_id,
             device_id=str(getattr(state, "device_id", "")),
         )
-        self.store = store or EncryptedSourceStore(bridge.profile_home, self.crypto)
-        self.index = SourceLibraryIndexStore(bridge.profile_home, self.crypto)
+        # Sources belong to the environment whose vault seals them.
+        state_dir = getattr(bridge, "state_dir", None)
+        self.store = store or EncryptedSourceStore(
+            bridge.profile_home, self.crypto, state_dir=state_dir
+        )
+        self.index = SourceLibraryIndexStore(
+            bridge.profile_home, self.crypto, state_dir=state_dir
+        )
         self.adapter = adapter or MountedTreeAdapter()
         self._custody_ready = False
 

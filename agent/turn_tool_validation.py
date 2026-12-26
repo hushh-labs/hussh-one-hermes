@@ -1,6 +1,6 @@
 """Tool-call validation for the conversation turn loop: unknown tool names (with
 auto-repair and the 3-strike partial exit) and malformed JSON arguments (retry, then
-recovery tool results).
+recovery tool results, or a terminal second strike on device).
 
 Role alternation is preserved on every path: an invalid batch is answered with tool-role
 error results (never a user message), and the exits close any open tool-result tail
@@ -78,7 +78,37 @@ def _route_deferred_call(agent, tc) -> bool:
     return True
 
 
-def _partial_exit(agent, messages, conversation_history, api_call_count, final_response: str) -> dict[str, Any]:
+def _argument_error(tc, *, local: bool) -> str | None:
+    """Normalize wire arguments and check the deferred bridge before local dispatch."""
+    args = tc.function.arguments
+    if isinstance(args, (dict, list)):
+        tc.function.arguments = json.dumps(args)
+        parsed = args
+    else:
+        text = "" if args is None else str(args)
+        tc.function.arguments = text if text.strip() else "{}"
+        try:
+            parsed = json.loads(tc.function.arguments)
+        except (ValueError, RecursionError) as exc:
+            return str(exc)
+    if local:
+        from tools.tool_search_catalog import TOOL_CALL_NAME
+
+        if not isinstance(parsed, dict):
+            return "Expected a JSON object."
+        if tc.function.name == TOOL_CALL_NAME:
+            from tools.deferral import normalize_tool_call_entries
+
+            try:
+                _, error = normalize_tool_call_entries(parsed)
+            except (ValueError, RecursionError):
+                return "Invalid deferred tool arguments."
+            return error
+    return None
+
+
+def _partial_exit(agent, messages, conversation_history, api_call_count, final_response: str,
+                  *, reason="truncated", retryable=True) -> dict[str, Any]:
     """Terminal partial result. Prior retries or an earlier tool batch leave a tool-result
     tail; close it as interrupt aborts do so the next turn is not tool→user (#48879).
     This path never reaches finalize_turn, so persist here."""
@@ -91,7 +121,7 @@ def _partial_exit(agent, messages, conversation_history, api_call_count, final_r
         "completed": False,
         "partial": True,
         "error": final_response,
-    }, "truncated", True)
+    }, reason, retryable)
 
 
 def validate_tool_calls(
@@ -192,24 +222,15 @@ def validate_tool_calls(
 
     # Validate tool call arguments are valid JSON; empty strings become empty
     # objects (common model quirk).
+    from agent.puppy_local_runtime import on_device
+
+    local = on_device(agent)
     invalid_json_args = []
     for tc in tool_calls:
-        args = tc.function.arguments
-        if isinstance(args, (dict, list)):
-            tc.function.arguments = json.dumps(args)
-            continue
-        if args is not None and not isinstance(args, str):
-            tc.function.arguments = args = str(args)
-        if not args or not args.strip():
-            tc.function.arguments = "{}"
-            continue
-        try:
-            json.loads(args)
-        except json.JSONDecodeError as e:
-            # A mixed-batch invalid-name call never executes (error result later);
-            # don't let its broken args trigger the whole-turn JSON retry.
-            if not (_mixed_invalid_batch and tc.function.name not in valid_names):
-                invalid_json_args.append((tc.function.name, str(e)))
+        error = _argument_error(tc, local=local)
+        # Mixed-batch invalid names never execute, so their args cannot block valid calls.
+        if error and tc.function.name in valid_names:
+            invalid_json_args.append((tc.function.name, error))
 
     if invalid_json_args:
         invalid_names = {n for n, _ in invalid_json_args}
@@ -239,6 +260,17 @@ def validate_tool_calls(
             ))
 
         agent._invalid_json_retries += 1
+        if local:
+            if agent._invalid_json_retries < 2:
+                agent._buffer_vprint("Malformed local tool arguments. Retrying once.")
+                return _verdict("continue")
+            agent._cleanup_task_resources(effective_task_id)
+            return _verdict("return", _partial_exit(
+                agent, messages, conversation_history, api_call_count,
+                "Local model returned malformed tool arguments twice. Stopping this turn.",
+                reason="invalid_response", retryable=False,
+            ))
+
         tool_name, error_msg = invalid_json_args[0]
         agent._buffer_vprint(f"⚠️  Invalid JSON in tool call arguments for '{tool_name}': {error_msg}")
 

@@ -248,6 +248,43 @@ scripts/hussh-one-bootstrap.sh --manager auto --start
 scripts/hussh-one-doctor.sh --require-services
 ```
 
+### Connect your Mac to Hussh One (Puppy)
+
+Pairing needs a Mac with [uv](https://docs.astral.sh/uv/) or Python 3.14, and a local model server such as [LM Studio](https://lmstudio.ai). You do not need to install Node.js or pnpm first. If they are missing, setup skips the web page build, and Hermes downloads its own copies when the dashboard first starts. In Hussh One you need Google or Apple sign-in, a verified phone number, finished setup with a vault, and your own active private agent.
+
+Bootstrap leaves your approval setting alone, so Hermes keeps its approval checks for risky commands. It does not install a nightly updater or change your Codex setup. Those are for Hussh maintainers, who add `--maintainer`. If an older bootstrap turned approvals off on this Mac, turn them back on with `.venv/bin/hermes config set approvals.mode smart`. Bootstrap also sets up Open WebUI, a local chat page, unless you add `--no-open-webui`. The health check fails on WhatsApp or Open WebUI only when they are set up. Puppy does not need either one.
+
+1. **Choose a local model.** Start the server in LM Studio, then run `.venv/bin/hermes model` in this folder and pick **LM Studio**. A new install starts on a cloud model, which Puppy refuses.
+2. **Sign in to One in your browser**, at the address for your app in the table below. Hermes opens that exact address, so signing in on another Hussh address may not count.
+3. **Connect.** Run `.venv/bin/hermes`, then type the command your app shows. Check the account on the page and choose **Approve device**. macOS may then ask you to secure your vault.
+4. **Start the relay.** Connecting does not start it. Leave Hermes, then run:
+
+   ```bash
+   .venv/bin/hermes config set hussh_one.puppy.auto_start true
+   scripts/hussh-one-restart.sh
+   ```
+
+5. **Allow it in the app.** Unlock your vault, then open **Trusted devices** in your profile settings. Choose **Enable Puppy** for this Mac, then **Test model**. The first test can be slow while the model loads.
+
+| Your app | Command | Sign in at |
+| --- | --- | --- |
+| Production | `/hussh-one connect production` | `https://one.hushh.ai` |
+| UAT | `/hussh-one connect uat` | `https://uat.one.hushh.ai` |
+| Dev | `/hussh-one connect dev` ([extra setup](./docs/hussh-one/features/trusted-device-pkm.md#dev-profiles)) | `https://dev.one.hushh.ai` |
+
+Without a name, `/hussh-one connect` uses UAT unless your Hermes settings name another one. `/hussh-one status` shows which one this Mac is connected to.
+
+If it does not work:
+
+- **The browser says to sign in to One:** sign in at the address in the table, then run the connect command again.
+- **Status shows a Puppy line:** it names the next step, such as choosing a local model.
+- **Status says the login expired:** run `/hussh-one reconnect`. It keeps your vault.
+- **You connected to the wrong one:** run `/hussh-one disconnect confirm`, then connect again. This removes the local vault copy from this Mac. Your vault in One stays.
+- **Enable Puppy is missing:** check that your private agent is active and that the same account is connected on the Mac.
+- **Test model fails:** check that the Mac is awake and LM Studio is running. After changing the model or reconnecting, run `scripts/hussh-one-restart.sh`.
+
+The relay starts again when you log in to the Mac and reconnects after sleep. More detail: [private-agent inference relay](./docs/hussh-one/features/private-agent-inference-relay.md).
+
 See [docs/hussh-one/README.md](./docs/hussh-one/README.md) and [docs/hussh-one-upstream-maintenance.md](./docs/hussh-one-upstream-maintenance.md) for architecture, guardrails, and upstream sync procedures.
 
 ## License

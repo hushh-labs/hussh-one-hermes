@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import plistlib
 import shutil
@@ -21,7 +22,15 @@ import httpx
 
 from hermes_constants import get_hermes_home
 
-from .client import HusshIdentityClient
+from .client import HusshIdentityClient, HusshIdentityError
+from .environments import (
+    ENVIRONMENTS,
+    active_environment,
+    canonical_environment,
+    environment_slot,
+    select_environment,
+    slot_device_id,
+)
 from .crypto import (
     VaultCryptoError,
     create_vault_with_passphrase,
@@ -78,6 +87,8 @@ class HusshVaultBridge:
         keychain: MacOSKeychain | None = None,
         http: httpx.Client | None = None,
         lock_with_workstation: bool | None = None,
+        environment: str | None = None,
+        background: bool = True,
     ) -> None:
         self.profile_home = profile_home or get_hermes_home()
         self.keychain = keychain or MacOSKeychain()
@@ -99,11 +110,23 @@ class HusshVaultBridge:
             keychain=self.keychain,
             http=self.http,
             on_revoked=self.seal,
+            environment=environment,
         )
-        self.envelope_path = self.profile_home / "hussh-one" / "vault-envelope.json"
-        self.lock_state_path = self.profile_home / "hussh-one" / "vault-lock-state.json"
-        self.seal_state_path = self.profile_home / "hussh-one" / "seal-state.json"
-        self.replica = EncryptedPkmReplica(self.profile_home)
+        # One bridge, one environment. Everything below lives in that slot, so
+        # locking, sealing or disconnecting it cannot reach another pairing.
+        self.environment = self.identity.environment
+        self.state_dir = self.identity.state_dir
+        self._account_suffix = self.identity.slot.account_suffix
+        self.envelope_path = self.state_dir / "vault-envelope.json"
+        self.lock_state_path = self.state_dir / "vault-lock-state.json"
+        self.seal_state_path = self.state_dir / "seal-state.json"
+        self.replica = EncryptedPkmReplica(
+            self.profile_home, state_dir=self.state_dir
+        )
+        self._idle_bridges: dict[str, HusshVaultBridge] = {}
+        self._retired = threading.Event()
+        # Set by get_profile_bridge on the bridge it hands out as the active one.
+        self._follows_profile = False
         self._vault_key: bytearray | None = None
         self._source_library_custody_key: bytearray | None = None
         self._source_library_custody_phase: int | None = None
@@ -122,12 +145,48 @@ class HusshVaultBridge:
         self._presence: Any = None
         self._presence_lock = threading.Lock()
         self._onboarding_status = "idle"
-        self._monitor = threading.Thread(
-            target=self._monitor_shared_lock_state,
-            name=f"hussh-vault-lock-{self.identity.profile_id}",
-            daemon=True,
-        )
+        self._monitor: threading.Thread | None = None
+        if background:
+            self.start_background()
+
+    def start_background(self) -> None:
+        """Start sync, presence and revocation polling. Idempotent."""
+        with self._lock:
+            if self._monitor is not None or self._retired.is_set():
+                return
+            self._monitor = threading.Thread(
+                target=self._monitor_shared_lock_state,
+                name=f"hussh-vault-lock-{self.identity.profile_id}",
+                daemon=True,
+            )
         self._monitor.start()
+
+    def retire(self) -> None:
+        """Stop using this environment in this process; keep all of its data.
+
+        Called when the profile switches away. Keys leave memory and work
+        still holding this bridge is refused, so nothing approved for one
+        environment can finish after another became active. The saved lock
+        state is untouched: switching back finds the vault as it was left.
+        """
+        self._retired.set()
+        self.identity.cancel_pending_authorization()
+        with self._lock:
+            self._clear_vault_key_locked()
+            self._clear_source_library_custody_key_locked()
+            self._clear_owner_token_locked()
+        self.identity.lock_identity()
+
+    def _refuse_if_retired(self) -> None:
+        # Another Hermes process can make the switch while work here waits for
+        # an approval, so the saved choice is checked as well as our own flag.
+        switched = self._follows_profile and active_environment_or_none(
+            self.profile_home
+        ) not in {None, self.environment}
+        if self._retired.is_set() or switched:
+            raise VaultCryptoError(
+                "This profile switched to another Hussh One environment. Try again there."
+            )
 
     @property
     def presence(self):
@@ -169,7 +228,7 @@ class HusshVaultBridge:
             return self._presence
 
     def _account(self, kind: str) -> str:
-        return f"{self.identity.profile_id}:{kind}"
+        return f"{self.identity.profile_id}{self._account_suffix}:{kind}"
 
     def _read_keychain(
         self, account: str, *, non_interactive: bool = False
@@ -200,7 +259,7 @@ class HusshVaultBridge:
         return {
             "connected": state is not None,
             "connection_state": connection_state,
-            "environment": state.environment if state else "uat",
+            "environment": self.environment,
             "device_id": state.device_id if state else None,
             "account_email": state.account_email if state else None,
             "profile_id": self.identity.profile_id,
@@ -233,11 +292,8 @@ class HusshVaultBridge:
         Switching accounts is still the explicit disconnect path, because that
         custody belongs to the account being left.
 
-        ``environment`` (``"uat"`` or ``"production"``) applies to a fresh
-        connect only. A repair stays in the environment the identity was
-        enrolled in: the device row it replaces, the vault envelope and the
-        replica all belong there, and an argument cannot move them. Moving
-        environments is a disconnect followed by a connect.
+        ``environment`` may restate this bridge's own environment. Another one
+        has its own bridge and its own slot; see ``get_profile_bridge``.
         """
         state = self.identity.read_state()
         connected = state is not None and bool(state.account_email)
@@ -245,28 +301,39 @@ class HusshVaultBridge:
             raise VaultCryptoError(
                 "This Hermes profile is already connected. Disconnect it before choosing another account."
             )
+        if (
+            str(environment or "").strip()
+            and canonical_environment(str(environment)) != self.environment
+        ):
+            raise HusshIdentityError(
+                f"This connection is for Hussh One {self.environment}, not {environment}."
+            )
         self._onboarding_status = "waiting_for_browser_approval"
-        target_environment: str | None
-        if connected:
-            target_environment = state.environment
-        elif state is not None and not str(environment or "").strip():
-            # A legacy state being repaired keeps its own environment unless
-            # asked otherwise: the device row it replaces lives there.
-            target_environment = state.environment
-        else:
-            target_environment = environment
         result = self.identity.open_authorization(
             device_name=device_name,
             replaces_device_id=state.device_id if state is not None else None,
-            on_connected=self._continue_native_enrollment,
+            on_connected=self._finish_approval,
             expected_account_email=state.account_email if connected else None,
-            environment=target_environment,
+            environment=self.environment,
         )
         return {
             **result,
             "mode": "reconnect" if connected else "connect",
-            "environment": str(result.get("environment") or target_environment or ""),
+            "environment": str(result.get("environment") or self.environment),
         }
+
+    def make_active(self) -> None:
+        """Make this bridge's environment the one the profile uses."""
+        if active_environment_or_none(self.profile_home) != self.environment:
+            select_environment(self.profile_home, self.environment)
+        self.start_background()
+
+    def _finish_approval(self, passkey_vault_key: bytes | None = None) -> None:
+        # Approving a link in the browser is the choice to use it. Until then
+        # the previous environment keeps working, so an abandoned approval
+        # costs nothing.
+        self.make_active()
+        self._continue_native_enrollment(passkey_vault_key)
 
     def session_health(self, *, non_interactive: bool = False) -> dict[str, Any]:
         """Whether this device's login still reaches Hussh One, and what to do.
@@ -612,6 +679,7 @@ class HusshVaultBridge:
         vault_key: bytes,
         expected_hash: str,
     ) -> dict[str, Any]:
+        self._refuse_if_retired()
         if expected_hash and vault_key_hash(vault_key) != expected_hash:
             raise VaultCryptoError("The vault key failed its integrity check.")
         self._write_lock_state(locked=False, reason="vault_enrollment_validation")
@@ -646,6 +714,7 @@ class HusshVaultBridge:
         }
 
     def unlock(self, *, reason: str = "user_unlock") -> dict[str, Any]:
+        self._refuse_if_retired()
         state = self.identity.read_state()
         if state is None or not self.envelope_path.exists():
             raise VaultCryptoError("Complete Hussh One vault enrollment first.")
@@ -701,7 +770,7 @@ class HusshVaultBridge:
             return True
 
     def _monitor_shared_lock_state(self) -> None:
-        while True:
+        while not self._retired.is_set():
             # Unconditional, and ahead of the lock/sync chain below on purpose.
             # Those branches are an if/elif ladder, so a locked profile or a
             # locked console short-circuits everything after it. As an `elif`
@@ -718,6 +787,7 @@ class HusshVaultBridge:
                     # Never let a poll failure kill the monitor thread; the next
                     # tick retries, and an ambiguous status never seals.
                     pass
+                self._check_idle_environments()
             try:
                 # Dispatched to its own thread: a keepalive is telemetry, and a
                 # hung connection must not delay the revocation poll above it,
@@ -755,7 +825,7 @@ class HusshVaultBridge:
                     # writes surface bounded actionable errors without placing
                     # credentials or decrypted information in logs.
                     self._device_sync_status = "retry_pending"
-            time.sleep(1)
+            self._retired.wait(1)
 
     @staticmethod
     def _macos_console_locked() -> bool:
@@ -784,6 +854,8 @@ class HusshVaultBridge:
 
     def _active_vault_key(self, *, non_interactive: bool = False) -> bytes | None:
         with self._lock:
+            if self._retired.is_set():
+                return None
             if self.lock_with_workstation and self._macos_console_locked():
                 self._clear_vault_key_locked()
                 self._clear_source_library_custody_key_locked()
@@ -850,6 +922,7 @@ class HusshVaultBridge:
         self._owner_token_expires_at_ms = 0
 
     def require_vault_key(self) -> bytes:
+        self._refuse_if_retired()
         key = self._active_vault_key()
         if key is None:
             raise VaultCryptoError(
@@ -933,6 +1006,7 @@ class HusshVaultBridge:
             self._source_library_custody_phase = 2
 
     def acquire_vault_owner_token(self, *, non_interactive: bool = False) -> str:
+        self._refuse_if_retired()
         state = self.identity.read_state()
         if state is None:
             raise VaultCryptoError("Connect this Hermes profile to Hussh One first.")
@@ -1024,7 +1098,7 @@ class HusshVaultBridge:
         if self.lock_state_path.exists():
             self.lock_state_path.unlink()
         self.replica.clear()
-        source_library_root = self.profile_home / "hussh-one" / "source-library"
+        source_library_root = self.state_dir / "source-library"
         if source_library_root.exists():
             shutil.rmtree(source_library_root)
 
@@ -1114,6 +1188,35 @@ class HusshVaultBridge:
                 if self._seal_state == "needs_reinit":
                     self._seal_state = None
 
+    def _check_idle_environments(self) -> None:
+        """Let a device unlinked in One seal its copy in an unused slot too.
+
+        Only the active environment polls on its own, so without this a
+        pairing the owner revoked would keep its local vault until somebody
+        switched back to it.
+        """
+        for name in ENVIRONMENTS:
+            if name == self.environment or self._retired.is_set():
+                continue
+            try:
+                if not slot_device_id(environment_slot(self.profile_home, name)):
+                    self._idle_bridges.pop(name, None)
+                    continue
+                idle = self._idle_bridges.get(name)
+                if idle is None:
+                    idle = HusshVaultBridge(
+                        profile_home=self.profile_home,
+                        keychain=self.keychain,
+                        http=self.http,
+                        lock_with_workstation=self.lock_with_workstation,
+                        environment=name,
+                        background=False,
+                    )
+                    self._idle_bridges[name] = idle
+                idle._revocation_tick()
+            except Exception:  # health: allow BLE001 -- one unreadable slot must not stop the active environment's own poll
+                logger.warning("hussh_one.idle_environment_check_failed environment=%s", name)
+
     def revoke_and_disconnect(self) -> dict[str, Any]:
         state = self.identity.read_state()
         remote_revocation = "not_connected"
@@ -1154,17 +1257,74 @@ class HusshVaultBridge:
         }
 
 
-_PROFILE_BRIDGES: dict[str, HusshVaultBridge] = {}
+logger = logging.getLogger(__name__)
+_PROFILE_BRIDGES: dict[tuple[str, str], HusshVaultBridge] = {}
+_ACTIVE_ENVIRONMENTS: dict[str, str] = {}
 _PROFILE_BRIDGES_LOCK = threading.Lock()
 
 
-def get_profile_bridge(profile_home: Path | None = None) -> HusshVaultBridge:
-    """Return the one in-process vault authority for a Hermes profile."""
+def active_environment_or_none(profile_home: Path) -> str | None:
+    """The active environment, or None when the setting names no real one."""
+    try:
+        return active_environment(profile_home)
+    except HusshIdentityError:
+        return None
+
+
+def get_profile_bridge(
+    profile_home: Path | None = None, *, environment: str | None = None
+) -> HusshVaultBridge:
+    """The one in-process vault authority for a profile's environment.
+
+    Without ``environment`` this is the active one, resolved on every call, so
+    a switch made anywhere reaches every caller here. Naming another
+    environment returns that slot without making it active.
+    """
     resolved = (profile_home or get_hermes_home()).resolve()
-    cache_key = str(resolved)
+    home = str(resolved)
+    retired: HusshVaultBridge | None = None
     with _PROFILE_BRIDGES_LOCK:
-        bridge = _PROFILE_BRIDGES.get(cache_key)
+        if environment is None:
+            active: str | None = active_environment(resolved)
+        else:
+            active = active_environment_or_none(resolved)
+        wanted = canonical_environment(environment) if environment else str(active)
+        previous = _ACTIVE_ENVIRONMENTS.get(home)
+        if previous is not None and active is not None and previous != active:
+            retired = _PROFILE_BRIDGES.pop((home, previous), None)
+            _ACTIVE_ENVIRONMENTS.pop(home, None)
+        bridge = _PROFILE_BRIDGES.get((home, wanted))
         if bridge is None:
-            bridge = HusshVaultBridge(profile_home=resolved)
-            _PROFILE_BRIDGES[cache_key] = bridge
-        return bridge
+            bridge = HusshVaultBridge(
+                profile_home=resolved, environment=wanted, background=False
+            )
+            _PROFILE_BRIDGES[home, wanted] = bridge
+        if wanted == active:
+            _ACTIVE_ENVIRONMENTS[home] = wanted
+            bridge._follows_profile = True
+            bridge.start_background()
+    # Outside the registry lock: the old bridge may be waiting on a Keychain
+    # prompt, and that must not hold up every other profile.
+    if retired is not None:
+        retired.retire()
+    return bridge
+
+
+def environment_overview(profile_home: Path | None = None) -> list[dict[str, Any]]:
+    """Every environment's pairing state plus any approval in progress here."""
+    from .environments import describe_slots
+
+    resolved = (profile_home or get_hermes_home()).resolve()
+    rows = describe_slots(resolved)
+    for row in rows:
+        with _PROFILE_BRIDGES_LOCK:
+            bridge = _PROFILE_BRIDGES.get((str(resolved), row["environment"]))
+        authorization = (
+            bridge.identity.authorization_status() if bridge is not None else {}
+        )
+        row["approval"] = (
+            authorization["status"]
+            if authorization.get("status") in {"waiting", "error"}
+            else None
+        )
+    return rows

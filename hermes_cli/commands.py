@@ -96,6 +96,7 @@ VALID_BUSY_POLICIES: frozenset[str] = frozenset({"dispatch", "reject", "interrup
 HUSSH_ONE_ACTIONS: tuple[str, ...] = (
     "connect",
     "reconnect",
+    "env",
     "enroll",
     "status",
     "unlock",

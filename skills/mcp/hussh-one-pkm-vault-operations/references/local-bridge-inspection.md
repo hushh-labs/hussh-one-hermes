@@ -2,7 +2,11 @@
 
 This guide details exact programmatic inspection routines and local filesystem locations for the Hussh One PKM vault bridge.
 
-## Filesystem Artifacts (`~/.hermes/hussh-one/` or `$HERMES_HOME/hussh-one/`)
+## Filesystem Artifacts
+
+Each environment has its own copy of these files in
+`$HERMES_HOME/hussh-one/environments/<environment>/`. A link made before
+environments were kept apart stays in `$HERMES_HOME/hussh-one/`.
 
 1. **`identity.json`**
    - Fields: `user_id`, `device_id`, `profile_id`, `account_email`, `api_base`, `web_base`, `environment`

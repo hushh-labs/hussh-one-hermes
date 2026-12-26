@@ -35,10 +35,14 @@ class HusshOneConnectRequest(BaseModel):
     # the same account; a different one is refused rather than written over
     # custody that belongs to the account being left.
     reconnect: bool = False
-    # Which One to link to on a fresh connect: "uat" or "production". Blank
-    # means hussh_one.environment from config, then UAT. A reconnect repairs
-    # the identity's own environment and ignores this.
+    # Which One to link to or repair: production, stage, uat or dev. Each has
+    # its own link; blank means the one this profile is using.
     environment: Optional[str] = None
+
+
+class HusshOneEnvironmentRequest(BaseModel):
+    environment: str
+    profile: Optional[str] = None
 
 
 class HusshOneNativeVaultEnrollRequest(BaseModel):
@@ -54,11 +58,18 @@ def _local_dashboard_request(request: Request) -> bool:
     return host in local_hosts or client_host in local_hosts
 
 
-def _hussh_one_bridge():
-    """Return the process-local bridge for the active Hermes profile."""
+def _hussh_one_bridge(environment: Optional[str] = None):
+    """The process-local bridge for this profile: the active link, or a named one."""
     from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
 
-    return get_profile_bridge()
+    return get_profile_bridge(environment=environment)
+
+
+def _bridge_for(environment: Optional[str]):
+    # The screen names the link it is showing. Acting on that link rather than
+    # on whichever is active now means a switch made elsewhere in between can
+    # never redirect a disconnect.
+    return _get_hussh_one_bridge(environment) if environment else _get_hussh_one_bridge()
 
 
 def _require_local_hussh_one_request(request: Request) -> None:
@@ -68,6 +79,12 @@ def _require_local_hussh_one_request(request: Request) -> None:
             status_code=403,
             detail="Hussh One trusted-device setup is available only on the local workstation.",
         )
+
+
+def _environment_overview() -> list[dict[str, Any]]:
+    from hermes_cli.hussh_one_pkm.bridge import environment_overview
+
+    return environment_overview()
 
 
 @router.get("/api/hussh-one/status")
@@ -99,7 +116,37 @@ async def hussh_one_status(request: Request, profile: Optional[str] = None):
                 bridge.identity.authorization_status
             ),
             "onboarding": onboarding,
+            "environments": await run_in_threadpool(_environment_overview),
         }
+
+
+@router.post("/api/hussh-one/environment")
+async def hussh_one_select_environment(body: HusshOneEnvironmentRequest, request: Request):
+    """Use another environment this profile is already linked to.
+
+    Every link keeps its own identity, vault and data; nothing is removed.
+    """
+    _check_local_hussh_one_request(request)
+    try:
+        with _config_profile_scope(body.profile):
+            bridge = _get_hussh_one_bridge(body.environment)
+            identity = await run_in_threadpool(bridge.identity_status)
+            if not identity.get("connected"):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"This computer is not linked to Hussh One {identity['environment']} yet. Connect it first.",
+                )
+            await run_in_threadpool(bridge.make_active)
+            # Resolving the active bridge is what stands the previous one down.
+            await run_in_threadpool(_get_hussh_one_bridge)
+            return {
+                "environment": identity["environment"],
+                "environments": await run_in_threadpool(_environment_overview),
+            }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/api/hussh-one/connect")
@@ -107,7 +154,7 @@ async def hussh_one_connect(body: HusshOneConnectRequest, request: Request):
     _check_local_hussh_one_request(request)
     try:
         with _config_profile_scope(body.profile):
-            bridge = _get_hussh_one_bridge()
+            bridge = _bridge_for(body.environment)
             if body.reconnect:
                 return await run_in_threadpool(
                     bridge.begin_onboarding,
@@ -119,6 +166,9 @@ async def hussh_one_connect(body: HusshOneConnectRequest, request: Request):
                 bridge.identity.start_authorization,
                 device_name=body.device_name,
                 environment=body.environment,
+                # The link becomes the one in use when the owner approves it,
+                # not before, so an abandoned approval changes nothing.
+                **({"on_connected": lambda _key: bridge.make_active()} if body.environment else {}),
             )
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -182,14 +232,16 @@ async def hussh_one_vault_lock(request: Request, profile: Optional[str] = None):
 
 
 @router.delete("/api/hussh-one/connection")
-async def hussh_one_disconnect(request: Request, profile: Optional[str] = None):
+async def hussh_one_disconnect(
+    request: Request, profile: Optional[str] = None, environment: Optional[str] = None
+):
     from hermes_cli.mcp_config import migrate_hussh_one_native_connector
     from hermes_cli.hussh_one_pkm.native_prompt import confirm_disconnect
 
     _check_local_hussh_one_request(request)
     try:
         with _config_profile_scope(profile):
-            bridge = _get_hussh_one_bridge()
+            bridge = _bridge_for(environment)
             identity = await run_in_threadpool(bridge.identity_status)
             if identity.get("connected") and not await run_in_threadpool(
                 confirm_disconnect,

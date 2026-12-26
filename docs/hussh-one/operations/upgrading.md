@@ -18,7 +18,9 @@ the launchd exit status and updater logs, then compare HEAD with origin/main.
 For model-driven audits, use these exact commands and the known LaunchAgents
 path; never search all of `/Users` to locate the updater.
 
-Fresh Hussh One setup registers the guarded daily updater automatically. It
+`scripts/hussh-one-bootstrap.sh --maintainer` registers the guarded daily
+updater. A normal setup does not install it, and never removes one that is
+already there. The updater
 fetches both remotes, creates and pushes a safety tag, reconciles official
 Hermes on a short-lived `sync/upstream-*` branch, runs the Hussh guard, merges
 only a clean result into `origin/main`, then restarts local services.
@@ -42,8 +44,8 @@ can still be applied while that reconciliation is deferred. Dependency or guard
 failure on a fork update prevents restart and leaves a pending marker for retry.
 If the native upstream guard fails, the script leaves `main` unchanged.
 For a conflict, start the manual upgrade loop below; for a guard failure, the
-script retains the sync branch for maintainer review. Setup can opt out on an
-exceptional machine with `scripts/hussh-one-bootstrap.sh --no-daily-updater`.
+script retains the sync branch for maintainer review. A maintainer can skip it
+with `scripts/hussh-one-bootstrap.sh --maintainer --no-daily-updater`.
 
 ## Manual upgrade loop
 

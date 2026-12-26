@@ -21,8 +21,8 @@ LEGACY_VERCEL_RUNTIME = "node24"  # the seeded pre-49 default, never a user choi
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "hussh_one": {
-        # Opt-in only. Capability denials are local to a model and runtime, e.g.
-        # {"vendor/model": {"mlx": ["json_schema"]}}. Grants remain mandatory.
+        "environment": "",  # production|stage|uat|dev. Blank: this profile's older link, else production.
+        # Opt-in. Deny per model and runtime: {"vendor/model": {"mlx": ["json_schema"]}}. Grants stay required.
         "puppy": {"auto_start": False, "unsupported_capabilities": {}},
     },
     "model": "",

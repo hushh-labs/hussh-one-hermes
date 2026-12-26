@@ -9,9 +9,10 @@ link Puppy One at all, although the identity state already recorded
 read them back. Only the choice at enrollment time was missing.
 
 These pin the three halves of that choice: the name resolves to exactly one
-of three immutable bundles (config default, alias, refusal by name), the choice
+of four immutable bundles (config default, alias, refusal by name), the choice
 made when an approval starts is the one the exchange is posted to, and a
-repair stays in the environment the identity already lives in.
+connection only ever writes to the environment it was opened for. How several
+links live side by side is covered by ``test_hussh_one_environment_slots.py``.
 """
 
 from __future__ import annotations
@@ -24,16 +25,18 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 
 import hermes_cli.config as hermes_config
 from hermes_cli.hussh_one_pkm.client import (
-    ENVIRONMENTS,
-    PRODUCTION_API_BASE,
-    PRODUCTION_WEB_BASE,
-    UAT_API_BASE,
-    UAT_WEB_BASE,
     HusshIdentityClient,
     HusshIdentityError,
     IdentityState,
     default_environment,
     resolve_environment,
+)
+from hermes_cli.hussh_one_pkm.environments import (
+    ENVIRONMENTS,
+    PRODUCTION_API_BASE,
+    PRODUCTION_WEB_BASE,
+    UAT_API_BASE,
+    UAT_WEB_BASE,
 )
 
 
@@ -110,11 +113,14 @@ def _config(monkeypatch: pytest.MonkeyPatch, config: object) -> None:
     monkeypatch.setattr(hermes_config, "load_config_readonly", _load)
 
 
-def _client(tmp_path: Path, *, http: FakeHttp | None = None) -> HusshIdentityClient:
+def _client(
+    tmp_path: Path, *, http: FakeHttp | None = None, environment: str | None = None,
+) -> HusshIdentityClient:
     return HusshIdentityClient(
         profile_home=tmp_path,
         keychain=FakeKeychain(),  # type: ignore[arg-type]
         http=http,  # type: ignore[arg-type]
+        environment=environment,
     )
 
 
@@ -123,6 +129,7 @@ class TestResolveEnvironment:
         assert ENVIRONMENTS == {
             "uat": (UAT_API_BASE, UAT_WEB_BASE),
             "production": (PRODUCTION_API_BASE, PRODUCTION_WEB_BASE),
+            "stage": ("https://stage.api.hussh.ai", "https://stage.one.hussh.ai"),
             "dev": (
                 "https://consent-protocol-aqahj4iyha-uc.a.run.app",
                 "https://dev.one.hushh.ai",
@@ -131,29 +138,29 @@ class TestResolveEnvironment:
         assert PRODUCTION_API_BASE == "https://api.hushh.ai"
         assert PRODUCTION_WEB_BASE == "https://one.hushh.ai"
 
-    def test_blank_falls_back_to_the_config_default_then_uat(
+    def test_blank_falls_back_to_the_config_default_then_production(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _config(monkeypatch, {})
-        assert default_environment() == "uat"
-        assert resolve_environment(None) == "uat"
-        assert resolve_environment("   ") == "uat"
-
-        _config(monkeypatch, {"hussh_one": {"environment": "production"}})
         assert default_environment() == "production"
         assert resolve_environment(None) == "production"
+        assert resolve_environment("   ") == "production"
+
+        _config(monkeypatch, {"hussh_one": {"environment": "uat"}})
+        assert default_environment() == "uat"
+        assert resolve_environment(None) == "uat"
 
     def test_an_unreadable_or_empty_config_never_blocks_enrollment(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _config(monkeypatch, RuntimeError("config.yaml is unreadable"))
-        assert resolve_environment(None) == "uat"
+        assert resolve_environment(None) == "production"
 
         _config(monkeypatch, {"hussh_one": {"environment": ""}})
-        assert resolve_environment(None) == "uat"
+        assert resolve_environment(None) == "production"
 
         _config(monkeypatch, {"hussh_one": "not a section"})
-        assert resolve_environment(None) == "uat"
+        assert resolve_environment(None) == "production"
 
     def test_names_are_case_insensitive_and_prod_is_an_alias(self) -> None:
         assert resolve_environment("production") == "production"
@@ -162,22 +169,27 @@ class TestResolveEnvironment:
         assert resolve_environment("UAT") == "uat"
         assert resolve_environment("DEV") == "dev"
 
-    def test_anything_else_is_refused_naming_both_accepted_values(self) -> None:
+    @pytest.mark.parametrize("name", ["stage", "Staging", "stage_dark", "dark"])
+    def test_every_name_for_stage_means_stage(self, name: str) -> None:
+        assert resolve_environment(name) == "stage"
+
+    def test_anything_else_is_refused_naming_every_accepted_value(self) -> None:
         with pytest.raises(HusshIdentityError) as refused:
             resolve_environment("mars")
         message = str(refused.value)
         assert "mars" in message
         assert '"uat"' in message
         assert '"production"' in message
+        assert '"stage"' in message
         assert '"dev"' in message
 
-    def test_a_misspelt_config_default_is_refused_rather_than_becoming_uat(
+    def test_a_misspelt_config_default_is_refused_rather_than_guessed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Silently enrolling against UAT when the owner asked for something
-        # else by name is how a machine ends up linked to the wrong One.
-        _config(monkeypatch, {"hussh_one": {"environment": "staging"}})
-        with pytest.raises(HusshIdentityError, match="staging"):
+        # Silently enrolling somewhere else when the owner asked for a
+        # specific One by name is how a machine ends up linked to the wrong one.
+        _config(monkeypatch, {"hussh_one": {"environment": "prodution"}})
+        with pytest.raises(HusshIdentityError, match="prodution"):
             resolve_environment(None)
 
 
@@ -210,12 +222,20 @@ class TestTheChoiceTravelsWithTheApproval:
         try:
             result = client.start_authorization(device_name="Mac")
             assert result["authorization_url"].startswith(
-                f"{UAT_WEB_BASE}/one/profile/security/devices/authorize?"
+                f"{PRODUCTION_WEB_BASE}/one/profile/security/devices/authorize?"
             )
-            assert result["environment"] == "uat"
-            assert client._pending["api_base"] == UAT_API_BASE
+            assert result["environment"] == "production"
+            assert client._pending["api_base"] == PRODUCTION_API_BASE
         finally:
             client.cancel_pending_authorization()
+
+    def test_a_connection_refuses_to_open_another_environments_approval(
+        self, tmp_path: Path
+    ) -> None:
+        client = _client(tmp_path, environment="uat")
+        with pytest.raises(HusshIdentityError, match="for Hussh One uat, not production"):
+            client.start_authorization(device_name="Mac", environment="production")
+        assert client._pending is None
 
     def test_an_unknown_environment_is_refused_before_a_listener_opens(
         self, tmp_path: Path
@@ -263,13 +283,11 @@ class TestTheChoiceTravelsWithTheApproval:
         assert restored.api_base == PRODUCTION_API_BASE
         assert restored.web_base == PRODUCTION_WEB_BASE
 
-    def test_a_pending_record_without_a_choice_still_exchanges_on_uat(
+    def test_a_pending_record_without_a_choice_exchanges_where_it_was_opened(
         self, tmp_path: Path
     ) -> None:
-        # The shape written before the choice existed: the defaults keep it
-        # on UAT, which is the only place such a record could have come from.
         http = FakeHttp()
-        client = _client(tmp_path, http=http)
+        client = _client(tmp_path, http=http, environment="uat")
         server = _FakeServer()
         client._pending = {
             "server": server,
@@ -290,10 +308,13 @@ class TestTheChoiceTravelsWithTheApproval:
 
 
 class TestARepairStaysWhereTheIdentityLives:
-    def _bridge(self, tmp_path: Path, *, state: IdentityState | None):
+    def _bridge(self, tmp_path: Path, *, state: IdentityState | None, environment: str = "uat"):
         from hermes_cli.hussh_one_pkm.bridge import HusshVaultBridge
 
-        bridge = HusshVaultBridge(profile_home=tmp_path, keychain=FakeKeychain())
+        bridge = HusshVaultBridge(
+            profile_home=tmp_path, keychain=FakeKeychain(), environment=environment,
+            background=False,
+        )
         calls: list[dict] = []
 
         class _Identity:
@@ -318,7 +339,7 @@ class TestARepairStaysWhereTheIdentityLives:
         bridge.identity = _Identity()  # type: ignore[assignment]
         return bridge, calls
 
-    def test_reconnect_on_a_uat_identity_ignores_a_production_argument(
+    def test_a_uat_link_refuses_to_be_repaired_against_production(
         self, tmp_path: Path
     ) -> None:
         bridge, calls = self._bridge(
@@ -332,9 +353,13 @@ class TestARepairStaysWhereTheIdentityLives:
             ),
         )
 
-        result = bridge.begin_onboarding(
-            device_name="Mac", reconnect=True, environment="production"
-        )
+        with pytest.raises(HusshIdentityError, match="uat, not production"):
+            bridge.begin_onboarding(
+                device_name="Mac", reconnect=True, environment="production"
+            )
+        assert calls == []
+
+        result = bridge.begin_onboarding(device_name="Mac", reconnect=True)
 
         assert result["mode"] == "reconnect"
         assert result["environment"] == "uat"
@@ -347,7 +372,7 @@ class TestARepairStaysWhereTheIdentityLives:
     def test_a_fresh_connect_passes_the_environment_through(
         self, tmp_path: Path
     ) -> None:
-        bridge, calls = self._bridge(tmp_path, state=None)
+        bridge, calls = self._bridge(tmp_path, state=None, environment="production")
 
         result = bridge.begin_onboarding(device_name="Mac", environment="production")
 
@@ -357,7 +382,7 @@ class TestARepairStaysWhereTheIdentityLives:
         assert call["environment"] == "production"
         assert call["replaces_device_id"] is None
 
-    def test_a_fresh_connect_without_a_choice_leaves_it_to_the_client(
+    def test_a_fresh_connect_without_a_choice_links_the_bridges_own_environment(
         self, tmp_path: Path
     ) -> None:
         bridge, calls = self._bridge(tmp_path, state=None)
@@ -365,8 +390,7 @@ class TestARepairStaysWhereTheIdentityLives:
         bridge.begin_onboarding(device_name="Mac")
 
         (call,) = calls
-        # None, not "uat": the client applies hussh_one.environment itself.
-        assert call["environment"] is None
+        assert call["environment"] == "uat"
 
 
 class _FakeConnectBridge:
@@ -400,7 +424,7 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
         from tui_gateway import server
 
         bridge = _FakeConnectBridge()
-        monkeypatch.setattr(server, "_hussh_one_bridge", lambda: bridge)
+        monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: bridge)
         return server, bridge
 
     def test_connect_production_links_to_one_hushh_ai(
@@ -454,7 +478,7 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
         assert "mars" in result
         assert '"uat"' in result
         assert '"production"' in result
-        assert "/hussh-one connect [uat|production]" in result
+        assert "/hussh-one connect [production|stage|uat|dev]" in result
 
     def test_help_documents_the_environment_argument(
         self, monkeypatch: pytest.MonkeyPatch
@@ -463,8 +487,107 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
 
         help_text = server._hussh_one_setup_output("help")
 
-        assert "/hussh-one connect [uat|production]" in help_text
+        assert "/hussh-one connect [production|stage|uat|dev]" in help_text
+        assert "/hussh-one env [production|stage|uat|dev]" in help_text
         assert "hussh_one.environment" in help_text
+
+
+class _FakeLinkedBridge(_FakeConnectBridge):
+    """A profile already linked to one environment."""
+
+    def __init__(self, environment: str, *, account_email: str | None = "owner@example.test") -> None:
+        super().__init__()
+        self.environment = environment
+        self.account_email = account_email
+
+    def identity_status(self) -> dict:
+        return {
+            "connected": True,
+            "account_email": self.account_email,
+            "environment": self.environment,
+            "onboarding_status": "idle",
+        }
+
+    def session_health(self) -> dict:
+        return {"session": "ok", "remedy": "", "reconnect_required": False}
+
+    def vault_preflight(self) -> dict:
+        return {"vault_exists": True}
+
+
+class TestALinkedProfileNamesItsEnvironment:
+    def _run(self, monkeypatch: pytest.MonkeyPatch, bridge, command: str, config: dict | None = None) -> str:
+        from hermes_cli import config as config_module
+        from tui_gateway import server
+
+        monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: bridge)
+        monkeypatch.setattr(config_module, "load_config_readonly", lambda: config or {})
+        return server._hussh_one_setup_output(command)
+
+    @pytest.mark.parametrize("environment", ["production", "stage", "uat", "dev"])
+    def test_status_shows_the_connected_target(self, monkeypatch, environment: str) -> None:
+        result = self._run(monkeypatch, _FakeLinkedBridge(environment), "status")
+
+        assert f"connected to: {environment}\n" in result
+
+    def test_status_names_no_target_when_nothing_is_linked(self, monkeypatch) -> None:
+        # identity_status() reports the "uat" default even with no identity.
+        bridge = _FakeConnectBridge()
+        bridge.identity_status = lambda: {
+            "connected": False, "account_email": None, "environment": "uat", "onboarding_status": "idle",
+        }
+
+        assert "connected to:" not in self._run(monkeypatch, bridge, "status")
+
+    @pytest.mark.parametrize("command", ["connect", ""])
+    def test_a_bare_connect_on_a_linked_profile_changes_nothing(self, monkeypatch, command: str) -> None:
+        bridge = _FakeLinkedBridge("uat")
+
+        result = self._run(monkeypatch, bridge, command)
+
+        assert bridge.calls == []
+        assert result.startswith("Hussh One is connected as owner@example.test.")
+
+    def test_status_says_how_to_choose_a_local_model_for_puppy(self, monkeypatch) -> None:
+        config = {
+            "model": {"default": "cloud-model", "provider": "gemini"},
+            "hussh_one": {"puppy": {"auto_start": True}},
+        }
+
+        result = self._run(monkeypatch, _FakeLinkedBridge("production"), "status", config)
+
+        assert "Puppy: " in result
+        assert ".venv/bin/hermes model" in result
+
+    def test_status_says_where_to_enable_puppy(self, monkeypatch) -> None:
+        config = {
+            "model": {"default": "local-model", "base_url": "http://127.0.0.1:1234/v1"},
+            "hussh_one": {"puppy": {"auto_start": True}},
+        }
+
+        result = self._run(monkeypatch, _FakeLinkedBridge("production"), "status", config)
+
+        for step in ("Profile", "Trusted devices", "Enable Puppy", "Test model"):
+            assert step in result
+
+    def test_status_still_answers_when_the_profile_config_is_unreadable(self, monkeypatch, caplog) -> None:
+        from hermes_cli import config as config_module
+        from tui_gateway import server
+
+        def unreadable() -> dict:
+            raise OSError("config is unreadable")
+
+        monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: _FakeLinkedBridge("production"))
+        monkeypatch.setattr(config_module, "load_config_readonly", unreadable)
+
+        result = server._hussh_one_setup_output("status")
+
+        assert "connected to: production\n" in result
+        assert "Puppy: " not in result
+        assert "Puppy setup line skipped" in caplog.text
+
+    def test_status_does_not_mention_puppy_until_it_is_started_here(self, monkeypatch) -> None:
+        assert "Puppy" not in self._run(monkeypatch, _FakeLinkedBridge("production"), "status")
 
 
 class DevHttp(FakeHttp):
@@ -490,7 +613,7 @@ class DevHttp(FakeHttp):
 
 def test_dev_uses_the_enrolling_profiles_project_for_exchange_and_refresh(tmp_path):
     http = DevHttp()
-    client = _client(tmp_path, http=http)
+    client = _client(tmp_path, http=http, environment="dev")
     path = tmp_path / "config.yaml"
     path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n", encoding="utf-8")
     client.start_authorization(device_name="Mac", environment="dev")
@@ -505,7 +628,9 @@ def test_dev_uses_the_enrolling_profiles_project_for_exchange_and_refresh(tmp_pa
     assert client._pending["status"] == "connected"
     assert http.keys == ["dev-public-key", "dev-public-key"]
     path.write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n", encoding="utf-8")
-    restored = HusshIdentityClient(profile_home=tmp_path, keychain=client.keychain, http=http)
+    restored = HusshIdentityClient(
+        profile_home=tmp_path, keychain=client.keychain, http=http, environment="dev",
+    )
     assert restored.id_token(non_interactive=True) == "refreshed"
     assert http.keys == ["dev-public-key"] * 4
 
@@ -513,7 +638,7 @@ def test_dev_uses_the_enrolling_profiles_project_for_exchange_and_refresh(tmp_pa
 @pytest.mark.parametrize("key", ["", "other-project"])
 def test_dev_refuses_missing_or_foreign_project_before_approval(tmp_path, key):
     http = DevHttp(project="other")
-    client = _client(tmp_path, http=http)
+    client = _client(tmp_path, http=http, environment="dev")
     (tmp_path / "config.yaml").write_text(f"hussh_one:\n  dev_firebase_web_api_key: {key}\n", encoding="utf-8")
     try:
         with pytest.raises(HusshIdentityError, match="Dev Firebase"):
@@ -533,7 +658,7 @@ def test_legacy_dev_session_requires_reconnect_without_unlinking(tmp_path):
             response.status_code = 400
             return response
 
-    client = _client(tmp_path, http=LegacySession())
+    client = _client(tmp_path, http=LegacySession(), environment="dev")
     (tmp_path / "config.yaml").write_text("hussh_one:\n  dev_firebase_web_api_key: dev-public-key\n", encoding="utf-8")
     state = IdentityState(
         user_id="user-1", device_id="tdv_example", profile_id=client.profile_id,

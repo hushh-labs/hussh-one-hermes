@@ -25,42 +25,28 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .environments import (
+    ENVIRONMENTS,
+    LEGACY_ENVIRONMENT,
+    UAT_API_BASE,
+    UAT_WEB_BASE,
+    HusshIdentityError,
+    active_environment,
+    adopt_existing_pairing,
+    canonical_environment,
+    environment_slot,
+    signed_environment,
+)
 from .keychain import KeychainInteractionRequiredError, MacOSKeychain
 
-UAT_API_BASE = "https://api.uat.hushh.ai"
-UAT_WEB_BASE = "https://uat.one.hushh.ai"
-PRODUCTION_API_BASE = "https://api.hushh.ai"
-PRODUCTION_WEB_BASE = "https://one.hushh.ai"
-# The environments a device may enroll against. UAT and production are two
-# deployments of the same Firebase project behind different hosts. Dev is an
-# isolated deployment for owner-bound verification with its own Firebase
-# project, API and web origin. Explicit bundles keep a signed-in device
-# from silently crossing environments.
-# The names are the ones the One web binds into the passkey vault-handoff AAD
-# ("production" on one.hushh.ai, "uat" or "dev" on their respective hosts);
-# a different spelling here would make every handoff fail to decrypt.
-ENVIRONMENTS: dict[str, tuple[str, str]] = {
-    "uat": (UAT_API_BASE, UAT_WEB_BASE),
-    "production": (PRODUCTION_API_BASE, PRODUCTION_WEB_BASE),
-    "dev": (
-        "https://consent-protocol-aqahj4iyha-uc.a.run.app",
-        "https://dev.one.hushh.ai",
-    ),
-}
-DEFAULT_ENVIRONMENT = "uat"
-_ENVIRONMENT_ALIASES = {"prod": "production"}
 # Firebase web API keys are public project identifiers, not credentials. The
-# refresh credential created with this key remains Keychain-only. UAT and
-# production share one Firebase project, so this one key serves both.
+# refresh credential created with this key remains Keychain-only. UAT,
+# stage and production share one Firebase project, so this one key serves all three.
 UAT_FIREBASE_WEB_API_KEY = "AIzaSyAJ0RDWrBYF6yIDvwdyoAVO4K5QkL218Yc"
 FIREBASE_WEB_API_KEY = UAT_FIREBASE_WEB_API_KEY
 DEV_FIREBASE_PROJECT_NUMBER = "621416509462"
 VAULT_HANDOFF_ALGORITHM = "X25519-AES256-GCM"
 VAULT_HANDOFF_VERSION = "hussh-one-trusted-device-vault-handoff-v1"
-
-
-class HusshIdentityError(RuntimeError):
-    pass
 
 
 class HusshSessionExpiredError(HusshIdentityError):
@@ -77,44 +63,17 @@ class HusshSessionExpiredError(HusshIdentityError):
 
 
 def default_environment() -> str:
-    """``hussh_one.environment`` from config.yaml; ``"uat"`` when unset.
+    """The environment the current profile uses, as :func:`active_environment`."""
+    from hermes_constants import get_hermes_home
 
-    Read live rather than cached, so a person who sets the key and then runs
-    ``/hussh-one connect`` gets it on that connect, not after a restart. Any
-    failure to read the config, or an empty value, falls back to UAT rather
-    than refusing: a config problem must never make enrollment impossible.
-    The value is not validated here; ``resolve_environment`` does that, so a
-    misspelt key is named as such instead of silently becoming UAT.
-    """
-    try:
-        from hermes_cli.config import cfg_get, load_config_readonly
-
-        value = cfg_get(load_config_readonly(), "hussh_one", "environment")
-    except Exception:
-        return DEFAULT_ENVIRONMENT
-    name = str(value or "").strip()
-    return name or DEFAULT_ENVIRONMENT
+    return active_environment(get_hermes_home())
 
 
 def resolve_environment(name: str | None) -> str:
-    """Canonical environment name for ``name``; the config default when blank.
-
-    Case-insensitive, and ``prod`` is accepted for ``production``. Anything
-    else is refused by name: an environment is the pair of hosts this machine
-    will hand an authorization code to, so a typo must not become a guess.
-    """
-    candidate = str(name or "").strip()
-    if not candidate:
-        candidate = default_environment()
-    canonical = candidate.lower()
-    canonical = _ENVIRONMENT_ALIASES.get(canonical, canonical)
-    if canonical not in ENVIRONMENTS:
-        accepted = " and ".join(f'"{key}"' for key in ENVIRONMENTS)
-        raise HusshIdentityError(
-            f'Unknown Hussh One environment "{candidate}". '
-            f"Accepted values are {accepted}."
-        )
-    return canonical
+    """Canonical environment name; the profile's active one when blank."""
+    if not str(name or "").strip():
+        return default_environment()
+    return canonical_environment(str(name))
 
 
 def _profile_id(profile_home: Path) -> str:
@@ -137,7 +96,7 @@ class IdentityState:
     account_email: str
     api_base: str = UAT_API_BASE
     web_base: str = UAT_WEB_BASE
-    environment: str = "uat"
+    environment: str = LEGACY_ENVIRONMENT
 
     def to_json(self) -> dict[str, str]:
         return {
@@ -159,6 +118,7 @@ class HusshIdentityClient:
         keychain: MacOSKeychain | None = None,
         http: httpx.Client | None = None,
         on_revoked: Callable[[], None] | None = None,
+        environment: str | None = None,
     ) -> None:
         # Owner-supplied full seal. The identity client can only destroy its own
         # credentials; the vault envelope, wrapping key, PKM replica and Source
@@ -167,8 +127,16 @@ class HusshIdentityClient:
         self.on_revoked = on_revoked
         self.profile_home = profile_home
         self.profile_id = _profile_id(profile_home)
-        self.state_dir = profile_home / "hussh-one"
-        self.identity_path = self.state_dir / "identity.json"
+        # A client speaks for exactly one environment for its whole life. The
+        # slot decides both its files and its Keychain accounts, so one
+        # environment's login can never be read or replaced by another's.
+        adopt_existing_pairing(profile_home)
+        self.slot = environment_slot(
+            profile_home, environment or active_environment(profile_home)
+        )
+        self.environment = self.slot.environment
+        self.state_dir = self.slot.state_dir
+        self.identity_path = self.slot.identity_path
         self.keychain = keychain or MacOSKeychain()
         self.http = http or httpx.Client(timeout=30.0)
         self._id_token: str | None = None
@@ -177,7 +145,7 @@ class HusshIdentityClient:
         self._pending_lock = threading.Lock()
 
     def _firebase_web_key(self, environment: str) -> str:
-        if environment in {"uat", "production"}:
+        if environment in {"uat", "stage", "production"}:
             return UAT_FIREBASE_WEB_API_KEY
         if environment != "dev":
             raise HusshIdentityError("Unknown Hussh One identity environment.")
@@ -202,7 +170,7 @@ class HusshIdentityClient:
         return key
 
     def _account(self, kind: str) -> str:
-        return f"{self.profile_id}:{kind}"
+        return f"{self.profile_id}{self.slot.account_suffix}:{kind}"
 
     def read_state(self) -> IdentityState | None:
         if not self.identity_path.exists():
@@ -216,7 +184,7 @@ class HusshIdentityClient:
                 account_email=str(payload.get("account_email") or "").strip(),
                 api_base=str(payload.get("api_base") or UAT_API_BASE),
                 web_base=str(payload.get("web_base") or UAT_WEB_BASE),
-                environment=str(payload.get("environment") or "uat"),
+                environment=str(payload.get("environment") or LEGACY_ENVIRONMENT),
             )
         except Exception as exc:
             raise HusshIdentityError(
@@ -225,6 +193,10 @@ class HusshIdentityClient:
         if state.profile_id != self.profile_id:
             raise HusshIdentityError(
                 "The Hussh identity belongs to another Hermes profile."
+            )
+        if state.environment != self.environment:
+            raise HusshIdentityError(
+                "The Hussh identity belongs to another Hussh One environment."
             )
         return state
 
@@ -303,15 +275,24 @@ class HusshIdentityClient:
         a machine that still holds one account's vault envelope and encrypted
         replica to a different account's identity.
 
-        ``environment`` names which One this device links to (``"dev"``,
-        ``"uat"`` or ``"production"``); blank means ``hussh_one.environment`` from config,
-        then UAT. It is resolved exactly once, here, and carried on the
-        pending authorization so the code exchange goes to the same API the
-        approval page belongs to. A code minted by one host and handed to the
-        other would be refused at best and, at worst, bind this machine to an
-        identity its browser approval never saw.
+        ``environment`` may restate this client's own environment; any other
+        is refused, because the approval would be stored in the wrong slot.
+        The choice is carried on the pending authorization so the code
+        exchange goes to the same API the approval page belongs to. A code
+        minted by one host and handed to the other would be refused at best
+        and, at worst, bind this machine to an identity its browser approval
+        never saw.
         """
-        environment_name = resolve_environment(environment)
+        environment_name = (
+            canonical_environment(environment)
+            if environment and environment.strip()
+            else self.environment
+        )
+        if environment_name != self.environment:
+            raise HusshIdentityError(
+                f"This connection is for Hussh One {self.environment}, "
+                f"not {environment_name}."
+            )
         api_base, web_base = ENVIRONMENTS[environment_name]
         firebase_key = self._firebase_web_key(environment_name)
         verifier = secrets.token_urlsafe(64)[:86]
@@ -473,9 +454,10 @@ class HusshIdentityClient:
                     and self._pending.get("server") is server
                     else {}
                 )
-                api_base = str(pending.get("api_base") or UAT_API_BASE)
-                web_base = str(pending.get("web_base") or UAT_WEB_BASE)
-                environment = str(pending.get("environment") or DEFAULT_ENVIRONMENT)
+                default_api, default_web = ENVIRONMENTS[self.environment]
+                api_base = str(pending.get("api_base") or default_api)
+                web_base = str(pending.get("web_base") or default_web)
+                environment = str(pending.get("environment") or self.environment)
                 firebase_key = pending.get("firebase_key")
             if not firebase_key:
                 firebase_key = self._firebase_web_key(environment)
@@ -563,7 +545,7 @@ class HusshIdentityClient:
                         user_id=state.user_id,
                         authorization_id=str(payload.get("authorization_id") or ""),
                         expires_at=int(payload.get("authorization_expires_at") or 0),
-                        environment=state.environment,
+                        environment=signed_environment(state.environment),
                         recipient_public_key=recipient_public_key,
                     )
             except Exception:

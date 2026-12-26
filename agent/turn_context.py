@@ -733,6 +733,8 @@ def _reset_per_turn_agent_state(agent: Any) -> None:
         # gateway: init ran before this turn's callbacks / viewer print sink
         agent._replay_startup_warnings()
 
+    from agent.puppy_local_runtime import start_turn
+    start_turn(agent)
     agent.iteration_budget = IterationBudget(agent.max_iterations)
     # Wall-clock run budget: stamped only when configured (one wrap-up notice per run).
     agent._run_budget_started_at = (

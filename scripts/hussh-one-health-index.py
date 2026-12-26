@@ -582,9 +582,16 @@ def probe_source_library() -> None:
     records, paths, provider metadata, or any file content.
     """
     harness = "source-library"
-    root = HERMES_HOME / "hussh-one"
-    identity_path = root / "identity.json"
-    envelope_path = root / "vault-envelope.json"
+    from hermes_cli.hussh_one_pkm.environments import HusshIdentityError, active_slot
+
+    try:
+        slot = active_slot(HERMES_HOME)
+    except HusshIdentityError as exc:
+        add(harness, "readiness", INFO, f"environment unavailable: {exc}")
+        return
+    root = slot.state_dir
+    identity_path = slot.identity_path
+    envelope_path = slot.envelope_path
     if not identity_path.is_file() or not envelope_path.is_file():
         add(
             harness,

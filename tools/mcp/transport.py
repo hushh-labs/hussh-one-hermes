@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 from typing import List, Tuple
-from hermes_cli.stderr_timestamp import stamp_line, timestamp
+from hermes_cli.stderr_timestamp import open_bounded_log, stamp_line, timestamp
 from tools.mcp.models import _env_ref_name, _prepend_path
 import json
 import logging
@@ -780,7 +780,7 @@ def _get_mcp_stderr_log() -> Any:
             try:
                 log_dir = get_hermes_home() / "logs"
                 mkdir_under_hermes_home(log_dir)
-                fh = open(log_dir / "mcp-stderr.log", "a", encoding="utf-8", errors="replace", buffering=1)
+                fh = open_bounded_log(log_dir / "mcp-stderr.log")
                 fh.fileno()
             except Exception as exc:  # pragma: no cover — best-effort fallback
                 logger.debug("Failed to open MCP stderr log, using devnull: %s", exc)
@@ -827,6 +827,10 @@ class _StderrTee:
             while chunk := source.read(65536):
                 self._tail = (self._tail + chunk)[-self._TAIL_BYTES:]
                 *lines, pending = (pending + decoder.decode(chunk)).split("\n")
+                # A child can stream forever without a newline. Bound pending text too.
+                if len(pending) >= 65536:
+                    lines.append(pending)
+                    pending = ""
                 self._write_lines(lines)
         if rest := pending + decoder.decode(b"", final=True):
             self._write_lines([rest])

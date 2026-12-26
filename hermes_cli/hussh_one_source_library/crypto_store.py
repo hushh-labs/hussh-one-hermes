@@ -145,8 +145,14 @@ class SourcePlaneCrypto:
 class EncryptedSourceStore:
     """One encrypted profile-scoped state document plus encrypted artifacts."""
 
-    def __init__(self, profile_home: Path, crypto: SourcePlaneCrypto) -> None:
-        self.root = profile_home / "hussh-one" / "source-library"
+    def __init__(
+        self,
+        profile_home: Path,
+        crypto: SourcePlaneCrypto,
+        *,
+        state_dir: Path | None = None,
+    ) -> None:
+        self.root = (state_dir or profile_home / "hussh-one") / "source-library"
         self.state_path = self.root / "state.enc.json"
         self.artifact_root = self.root / "artifacts"
         self.crypto = crypto

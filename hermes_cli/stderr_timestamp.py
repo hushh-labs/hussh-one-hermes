@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import argparse
+import codecs
+import io
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 from collections.abc import Mapping
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import BinaryIO, Sequence, TextIO
@@ -43,15 +48,90 @@ def _write_timestamped_line(log_file: TextIO, line: str) -> None:
     log_file.flush()
 
 
-def _open_log(log_path: Path) -> TextIO:
+_LOG_MAX_BYTES = 10_000_000
+_LOG_CHUNK_BYTES = 64 * 1024
+
+
+class _BoundedLog(io.TextIOWrapper):
+    """Copy the retained tail, then truncate in place so shared append handles stay current."""
+
+    def __init__(self, path: Path) -> None:
+        self._lock = threading.Lock()
+        def private_log(name, flags):
+            return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0), 0o600)
+
+        # The same object as ``self.buffer``, kept with its seekable type.
+        self._file = open(path, "a+b", opener=private_log)
+        super().__init__(self._file, encoding="utf-8", errors="replace", newline="")
+        try:
+            with self._exclusive():
+                self._rotate_if_needed(0)
+        except OSError:
+            self.close()
+            raise
+
+    @contextmanager
+    def _exclusive(self):
+        with self._lock:
+            if os.name != "posix":
+                yield
+                return
+            import fcntl
+
+            fcntl.flock(self.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(self.fileno(), fcntl.LOCK_UN)
+
+    def _rotate_if_needed(self, incoming: int) -> None:
+        info = os.fstat(self.fileno())
+        size = info.st_size
+        if size + incoming <= _LOG_MAX_BYTES:
+            return
+        if info.st_nlink != 1:
+            raise OSError("Cannot truncate a shared or unlinked log")
+        path = Path(self.name)
+        self._file.seek(max(0, size - _LOG_MAX_BYTES))
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as backup:
+            temp = Path(backup.name)
+            try:
+                shutil.copyfileobj(self._file, backup, length=_LOG_CHUNK_BYTES)
+                backup.close()
+                temp.replace(path.with_name(path.name + ".1"))
+            finally:
+                temp.unlink(missing_ok=True)
+        self._file.truncate(0)
+        self._file.seek(0)
+
+    def write(self, text: str) -> int:
+        data = text.encode("utf-8", errors="replace")
+        if len(data) > _LOG_MAX_BYTES:
+            data = data[-_LOG_MAX_BYTES:].decode("utf-8", errors="ignore").encode("utf-8")
+        with self._exclusive():
+            self._rotate_if_needed(len(data))
+            self._file.write(data)
+            self._file.flush()
+        return len(text)
+
+
+def open_bounded_log(log_path: Path) -> TextIO:
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    return log_path.open("a", encoding="utf-8", buffering=1)
+    return _BoundedLog(log_path)
 
 
 def _copy_stderr_with_timestamps(stderr: BinaryIO, log_path: Path) -> None:
-    with _open_log(log_path) as log_file:
-        for raw_line in iter(stderr.readline, b""):
-            _write_timestamped_line(log_file, raw_line.decode("utf-8", errors="replace"))
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    try:
+        with open_bounded_log(log_path) as log_file:
+            while raw_line := stderr.readline(_LOG_CHUNK_BYTES):
+                _write_timestamped_line(log_file, decoder.decode(raw_line))
+            if tail := decoder.decode(b"", final=True):
+                _write_timestamped_line(log_file, tail)
+    except OSError:
+        # A failed log sink must not wedge the child behind a full stderr pipe.
+        while stderr.read(_LOG_CHUNK_BYTES):
+            pass
 
 
 def _copy_stdout_with_timestamps(stdout: BinaryIO) -> None:
@@ -159,11 +239,14 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
         description="Run a command, timestamp each stderr line into a log file and each stdout line to stdout."
     )
     parser.add_argument("--error-log", required=True, type=Path)
+    parser.add_argument("--stdin", action="store_true", help="Drain a supervisor pipe without launching a child")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.command and args.command[0] == "--":
         args.command = args.command[1:]
-    if not args.command:
+    if args.stdin and args.command:
+        parser.error("--stdin cannot launch a child")
+    if not args.stdin and not args.command:
         parser.error("missing command after --")
     return args
 
@@ -171,6 +254,9 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parse_args(argv)
     log_path: Path = args.error_log
+    if args.stdin:
+        _copy_stderr_with_timestamps(sys.stdin.buffer, log_path)
+        return 0
 
     try:
         proc = subprocess.Popen(
@@ -180,7 +266,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             env={**os.environ, **_child_launchd_label_env()},
         )
     except OSError as exc:
-        with _open_log(log_path) as log_file:
+        with open_bounded_log(log_path) as log_file:
             _write_timestamped_line(log_file, f"failed to start stderr-timestamped command: {exc}")
         return 127
 

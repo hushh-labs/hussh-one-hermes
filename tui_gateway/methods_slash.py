@@ -375,11 +375,126 @@ _LIVE_SLASH_OUTPUT = {
     "effort": (None, "Use /reasoning <effort> to change reasoning effort.")}
 
 
-def _hussh_one_bridge():
-    """Resolve the active profile's local trusted-device bridge lazily."""
+_HUSSH_ONE_ENVIRONMENT_USAGE = "[production|stage|uat|dev]"
+
+
+def _hussh_one_bridge(environment: str | None = None):
+    """The profile's trusted-device bridge: the active one, or a named slot."""
     from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
 
-    return get_profile_bridge()
+    return get_profile_bridge(environment=environment)
+
+
+def _hussh_one_environment_lines() -> str:
+    """One line per environment; local files only, so it contacts none."""
+    from hermes_cli.hussh_one_pkm.bridge import environment_overview
+
+    lines = []
+    for row in environment_overview():
+        if row["approval"] == "waiting":
+            state = "waiting for browser approval"
+        elif row["connected"]:
+            state = f"linked as {row['account_email'] or 'an account to verify'}"
+            state += ", vault on this computer" if row["vault_enrolled"] else ", vault not set up"
+        else:
+            state = "not linked"
+        lines.append(f"  {'*' if row['active'] else ' '} {row['environment']}: {state}\n")
+    return "".join(lines)
+
+
+def _hussh_one_environment_output(requested: str) -> str:
+    """List the environments, or switch to one that is already linked."""
+    from hermes_cli.hussh_one_pkm.bridge import get_profile_bridge
+    from hermes_cli.hussh_one_pkm.client import HusshIdentityError
+    from hermes_cli.hussh_one_pkm.environments import canonical_environment
+
+    usage = f"usage: /hussh-one env {_HUSSH_ONE_ENVIRONMENT_USAGE}"
+    if not requested:
+        return (
+            "Hussh One environments for this Hermes profile (* is in use):\n"
+            + _hussh_one_environment_lines()
+            + "\n  /hussh-one env <name> - use a linked environment\n"
+            "  /hussh-one connect <name> - link another one\n\n"
+            "Each environment keeps its own link, vault and data. Switching removes nothing."
+        )
+    try:
+        environment = canonical_environment(requested)
+        bridge = _hussh_one_bridge(environment)
+        identity = bridge.identity_status()
+        if not identity.get("connected"):
+            return (
+                f"This computer is not linked to Hussh One {environment} yet, so nothing was changed.\n\n"
+                f"  /hussh-one connect {environment} - link it; your other links stay as they are"
+            )
+        bridge.make_active()
+        # Resolving the active bridge is what stands the previous one down.
+        get_profile_bridge()
+    except HusshIdentityError as exc:
+        return f"{exc}\n\n{usage}"
+    account = str(identity.get("account_email") or "").strip()
+    return (
+        f"Now using Hussh One {environment}{f' as {account}' if account else ''}. "
+        "Nothing was removed from your other links.\n\n"
+        "If Puppy runs here, it moves to this link by itself, usually within a few seconds "
+        "and within 30 at most. Start a new chat before using saved information."
+    )
+
+
+def _puppy_setup_line() -> str:
+    """Next Puppy step for ``status``; empty until this profile starts Puppy.
+
+    The gateway-run relay records these refusals only as log codes, so this is
+    where a person can read what to do about them.
+    """
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        config = load_config_readonly()
+        hussh = config.get("hussh_one")
+        puppy = hussh.get("puppy") if isinstance(hussh, dict) else None
+        if not isinstance(puppy, dict) or puppy.get("auto_start") is not True:
+            return ""
+        from gateway.puppy_direct_pod import OWNER_ENABLE_PUPPY_MESSAGE
+        from gateway.puppy_inference_relay import profile_model_options
+    except Exception:
+        # Status must still answer when the profile config cannot be read.
+        # ``logger`` comes from server.py once this function is rebound there.
+        logger.warning(  # ty: ignore[unresolved-reference]
+            "Puppy setup line skipped: profile config is unreadable", exc_info=True)
+        return ""
+    try:
+        profile_model_options(config)
+    except ValueError as exc:
+        return f"  Puppy: {exc}\n"
+    return f"  Puppy: set to start here. If Hussh One cannot use it: {OWNER_ENABLE_PUPPY_MESSAGE}\n"
+
+
+def _login_setup_guidance(identity: dict) -> str:
+    """What to do when sign-in stopped before it was set up; empty otherwise."""
+    if identity.get("onboarding_status") != "login_setup_required":
+        return ""
+    from hermes_cli.hussh_one_pkm.client import _authorization_failure_message
+
+    return _authorization_failure_message("login_required") + "\n\n"
+
+
+def _hussh_one_environment_action(action: str) -> tuple[str, str | None, str]:
+    """Split an environment name off ``env`` and ``connect``.
+
+    Returns the action, the environment ``connect`` named, and an answer when
+    there is nothing left to do. Anything unknown is refused by name, with the
+    accepted values, rather than dropped into the usage line.
+    """
+    from hermes_cli.hussh_one_pkm.client import HusshIdentityError, resolve_environment
+
+    if action == "env" or action.startswith("env "):
+        return "env", None, _hussh_one_environment_output(action[len("env"):].strip())
+    if not action.startswith("connect "):
+        return action, None, ""
+    try:
+        return "connect", resolve_environment(action[len("connect "):]), ""
+    except HusshIdentityError as exc:
+        return action, None, f"{exc}\n\nusage: /hussh-one connect {_HUSSH_ONE_ENVIRONMENT_USAGE}"
 
 
 def _hussh_one_setup_output(arg: str) -> str:
@@ -394,28 +509,16 @@ def _hussh_one_setup_output(arg: str) -> str:
     # accepts but the picker does not offer is a command nobody can find.
     from hermes_cli.commands import HUSSH_ONE_ACTIONS
 
-    # "connect <environment>" names which One this machine links to. The
-    # environment is an argument to connect, not an action of its own, so the
-    # picker list is unchanged; anything else after "connect" is refused by
-    # name, with the accepted values, rather than dropped into the usage line.
-    connect_environment: Optional[str] = None
-    if action.startswith("connect "):
-        from hermes_cli.hussh_one_pkm.client import (
-            HusshIdentityError,
-            resolve_environment,
-        )
-
-        try:
-            connect_environment = resolve_environment(action[len("connect "):])
-        except HusshIdentityError as exc:
-            return f"{exc}\n\nusage: /hussh-one connect [uat|production]"
-        action = "connect"
+    action, connect_environment, answer = _hussh_one_environment_action(action)
+    if answer:
+        return answer
     if action not in {"", "disconnect confirm", *HUSSH_ONE_ACTIONS}:
         return f"usage: /hussh-one [{'|'.join(HUSSH_ONE_ACTIONS)}]"
     if action == "help":
         return (
             "Hussh One trusted-device setup:\n"
-            "  /hussh-one connect [uat|production] - link this machine to your Hussh One account (default: hussh_one.environment, else uat)\n"
+            f"  /hussh-one connect {_HUSSH_ONE_ENVIRONMENT_USAGE} - link this machine to your Hussh One account (default: hussh_one.environment, else production)\n"
+            f"  /hussh-one env {_HUSSH_ONE_ENVIRONMENT_USAGE} - list your links, or switch between them without removing any\n"
             "  /hussh-one reconnect — repair an expired login, keeping this device's vault\n"
             "  /hussh-one enroll — secure this device or create your first vault\n"
             "  /hussh-one status — inspect this profile\n\n"
@@ -427,15 +530,20 @@ def _hussh_one_setup_output(arg: str) -> str:
         )
 
     try:
-        bridge = _hussh_one_bridge()
+        # A named environment always means that environment's own link, even
+        # while the profile is using another one.
+        bridge = _hussh_one_bridge(connect_environment)
         identity = bridge.identity_status()
         vault = bridge.vault_status()
+        linked_environment = (
+            str(identity.get("environment") or "").strip()
+            if identity.get("connected") else ""
+        )
+        if connect_environment and identity.get("connected") and identity.get("account_email"):
+            # Already linked there: using it is all that is left to do.
+            return _hussh_one_environment_output(connect_environment)
         if action == "status":
-            setup_guidance = ""
-            if identity.get("onboarding_status") == "login_setup_required":
-                from hermes_cli.hussh_one_pkm.client import _authorization_failure_message
-
-                setup_guidance = _authorization_failure_message("login_required") + "\n\n"
+            setup_guidance = _login_setup_guidance(identity)
             remote_vault = "not checked"
             session = {"session": "not_connected", "remedy": "", "reconnect_required": False}
             if identity.get("connected"):
@@ -470,13 +578,16 @@ def _hussh_one_setup_output(arg: str) -> str:
             return (
                 "Hussh One status for this Hermes profile:\n"
                 f"  identity: {account if account else ('reconnect required to verify account email' if identity.get('connected') else 'not connected')}\n"
-                f"  session: {session_line}\n"
+                + (f"  connected to: {linked_environment}\n" if linked_environment else "")
+                + f"  session: {session_line}\n"
                 f"  remote vault: {remote_vault}\n"
                 f"  vault envelope: {'enrolled' if vault.get('enrolled') else 'not enrolled'}\n"
                 f"  vault: {'unlocked locally' if vault.get('unlocked') else 'locked'}\n"
                 f"  local custody: {custody}\n"
                 f"  owner capability: {capability}\n"
-                f"  encrypted sync: {sync_status} (cursor {sync_cursor})\n\n"
+                f"  encrypted sync: {sync_status} (cursor {sync_cursor})\n"
+                + (_puppy_setup_line() if identity.get("connected") else "")
+                + "\n"
                 f"  setup: {onboarding}\n\n"
                 + setup_guidance
                 + (
@@ -484,7 +595,9 @@ def _hussh_one_setup_output(arg: str) -> str:
                     if session.get("reconnect_required")
                     else "Use /hussh-one connect to repair or start browser approval, or /hussh-one enroll to securely configure this local device. "
                 )
-                + "Use /hussh-one disconnect before connecting a different account."
+                + "Use /hussh-one disconnect before connecting a different account in this environment.\n\n"
+                "Environments (* is in use; switch with /hussh-one env <name>):\n"
+                + _hussh_one_environment_lines()
             )
         if action == "lock":
             if not identity.get("connected"):
@@ -508,6 +621,7 @@ def _hussh_one_setup_output(arg: str) -> str:
                 return "This Hermes profile is not connected to Hussh One."
             return (
                 "Nothing has been disconnected yet. This is a preview.\n\n"
+                f"This is the {linked_environment} link; links to other environments are not affected. "
                 "Disconnecting revokes this trusted device and removes this profile's "
                 "local vault envelope, encrypted PKM replica, Source Library index, "
                 "and device-only Source Library custody. The remote encrypted vault "

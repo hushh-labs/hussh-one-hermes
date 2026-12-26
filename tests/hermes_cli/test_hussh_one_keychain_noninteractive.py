@@ -125,7 +125,7 @@ def test_id_token_skips_keychain_write_when_refresh_token_is_unchanged(
     tmp_path: Path,
 ) -> None:
     keychain = _TrackingKeychain()
-    client = HusshIdentityClient(
+    client = HusshIdentityClient(environment="uat",
         profile_home=tmp_path,
         keychain=keychain,
         http=_RefreshHttp(returned_refresh_token="same-refresh-token"),
@@ -143,7 +143,7 @@ def test_id_token_persists_keychain_write_when_refresh_token_rotates(
     tmp_path: Path,
 ) -> None:
     keychain = _TrackingKeychain()
-    client = HusshIdentityClient(
+    client = HusshIdentityClient(environment="uat",
         profile_home=tmp_path,
         keychain=keychain,
         http=_RefreshHttp(returned_refresh_token="rotated-refresh-token"),
@@ -163,7 +163,7 @@ def test_session_health_non_interactive_reports_keychain_approval_required(
     tmp_path: Path,
 ) -> None:
     keychain = _TrackingKeychain(require_approval=True)
-    bridge = HusshVaultBridge(profile_home=tmp_path, keychain=keychain)
+    bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=keychain)
     _write_connected_identity(bridge.identity)
 
     health = bridge.session_health(non_interactive=True)
@@ -177,7 +177,7 @@ def test_session_health_non_interactive_reports_keychain_approval_required(
 
 def test_device_control_status_is_non_interactive_by_default(tmp_path: Path) -> None:
     keychain = _TrackingKeychain(require_approval=True)
-    client = HusshIdentityClient(profile_home=tmp_path, keychain=keychain)
+    client = HusshIdentityClient(environment="uat", profile_home=tmp_path, keychain=keychain)
     _write_connected_identity(client)
 
     status = client.device_control_status()
@@ -193,7 +193,7 @@ def test_puppy_admission_never_prompts_or_replaces_signing_key(tmp_path: Path, l
     from gateway.puppy_direct_pod import _admit
 
     keychain = _TrackingKeychain(require_approval=locked)
-    client = HusshIdentityClient(profile_home=tmp_path, keychain=keychain, http=SimpleNamespace())
+    client = HusshIdentityClient(environment="uat", profile_home=tmp_path, keychain=keychain, http=SimpleNamespace())
     _write_connected_identity(client)
     client._id_token = "in-memory"
     client._id_token_expires_at = float("inf")
@@ -206,7 +206,7 @@ def test_puppy_admission_never_prompts_or_replaces_signing_key(tmp_path: Path, l
 
 def test_vault_status_reads_wrapping_key_non_interactively(tmp_path: Path) -> None:
     keychain = _TrackingKeychain(require_approval=True)
-    bridge = HusshVaultBridge(profile_home=tmp_path, keychain=keychain)
+    bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=keychain)
     _write_connected_identity(bridge.identity)
     envelope = wrap_local_vault_key(
         vault_key=b"\x11" * 32,
@@ -232,7 +232,7 @@ def test_background_sync_non_interactive_does_not_lock_vault_on_keychain_approva
     tmp_path: Path,
 ) -> None:
     keychain = _TrackingKeychain(require_approval=True)
-    bridge = HusshVaultBridge(profile_home=tmp_path, keychain=keychain)
+    bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=keychain)
     _write_connected_identity(bridge.identity)
     bridge._write_lock_state(locked=False, reason="test_unlocked")
 
@@ -249,7 +249,7 @@ def test_web_status_route_calls_vault_preflight_non_interactively(
     from hermes_cli.web_routers import hussh_one as router_mod
 
     keychain = _TrackingKeychain(require_approval=True)
-    bridge = HusshVaultBridge(profile_home=tmp_path, keychain=keychain)
+    bridge = HusshVaultBridge(environment="uat", profile_home=tmp_path, keychain=keychain)
     _write_connected_identity(bridge.identity)
 
     app = FastAPI()

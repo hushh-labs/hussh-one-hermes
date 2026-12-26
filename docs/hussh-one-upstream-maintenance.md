@@ -145,7 +145,7 @@ To roll back a bad merge that was already committed but not pushed:
 
 ### Daily fleet synchronization
 
-`scripts/hussh-one-bootstrap.sh` registers
+`scripts/hussh-one-bootstrap.sh --maintainer` registers
 `scripts/hussh-one-upstream-update.sh --apply --restart` as the standard
 per-machine daily upgrade. The updater verifies the remote and branch
 contract, writes a pushed safety tag, reconciles in a short-lived

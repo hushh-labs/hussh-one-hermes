@@ -15,8 +15,8 @@ Use this skill when inspecting, unlocking, diagnosing, or operating the Hussh On
 
 ## Overview & Local Custody
 
-The Hussh One PKM bridge links a local Hermes profile to a Hussh account in UAT (`https://api.uat.hushh.ai`).
-- **Storage Path:** `~/.hermes/hussh-one/` (or `get_hermes_home() / "hussh-one"`)
+The Hussh One PKM bridge links a local Hermes profile to a Hussh account. A profile can hold one link for each of production, stage, UAT and dev; `/hussh-one env` lists them and switches between them.
+- **Storage Path:** `~/.hermes/hussh-one/environments/<environment>/`. A link made before environments were kept apart stays in `~/.hermes/hussh-one/`. In code, use `active_slot(get_hermes_home()).state_dir`.
 - **Local Envelope:** `vault-envelope.json` (encrypted vault key sealed via macOS Keychain, AES-256-GCM)
 - **Lock State:** `vault-lock-state.json` (`{"locked": false, "reason": "vault_enrolled", ...}`)
 - **Identity:** `identity.json` (`account_email`, `device_id`, `profile_id`, `environment`)

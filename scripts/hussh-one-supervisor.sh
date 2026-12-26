@@ -309,6 +309,15 @@ wait_for_webapp_port() {
   return 1
 }
 
+start_gateway_screen_loop() {
+  # Keep the gateway as the foreground command so its own exit status drives restarts.
+  # Bash process substitutions drain both pipes without wrapping the gateway process.
+  local gateway_cmd pump
+  pump="$(shell_quote "$HERMES_PYTHON_BIN") -m hermes_cli.stderr_timestamp --stdin --error-log"
+  gateway_cmd="ulimit -n $(shell_quote "$SERVICE_NOFILE_LIMIT") >/dev/null 2>&1 || true; cd $(shell_quote "$REPO_ROOT") && while true; do $(shell_quote "$HERMES_BIN") gateway run --replace; rc=\$?; [ \$rc -eq 0 ] && exit 0; sleep 5; done > >($pump $(shell_quote "$GATEWAY_LOG")) 2> >($pump $(shell_quote "$GATEWAY_ERR_LOG"))"
+  run_cmd screen -dmS "$GATEWAY_SCREEN" bash -lc "$gateway_cmd"
+}
+
 screen_start_gateway_only() {
   if [[ "$DRY_RUN" != "1" ]] && ! command -v screen >/dev/null 2>&1; then
     echo "error: screen is required for fallback manager mode" >&2
@@ -319,10 +328,7 @@ screen_start_gateway_only() {
   stop_screen_session "$GATEWAY_SCREEN"
   kill_port_listeners "$DASHBOARD_PORT"
   kill_port_listeners "$WHATSAPP_PORT"
-  local shell_bin="${SHELL:-/bin/sh}"
-  local gateway_cmd
-  gateway_cmd="ulimit -n $(shell_quote "$SERVICE_NOFILE_LIMIT") >/dev/null 2>&1 || true; cd $(shell_quote "$REPO_ROOT") && while true; do $(shell_quote "$HERMES_BIN") gateway run --replace >> $(shell_quote "$GATEWAY_LOG") 2>> $(shell_quote "$GATEWAY_ERR_LOG"); rc=\$?; [ \$rc -eq 0 ] && exit 0; sleep 5; done"
-  run_cmd screen -dmS "$GATEWAY_SCREEN" "$shell_bin" -lc "$gateway_cmd"
+  start_gateway_screen_loop
 }
 
 export HERMES_HOME
@@ -968,11 +974,10 @@ screen_start() {
   kill_port_listeners "$DASHBOARD_PORT"
   kill_port_listeners "$WHATSAPP_PORT"
   local shell_bin="${SHELL:-/bin/sh}"
-  local dashboard_cmd gateway_cmd
+  local dashboard_cmd
   dashboard_cmd="ulimit -n $(shell_quote "$SERVICE_NOFILE_LIMIT") >/dev/null 2>&1 || true; cd $(shell_quote "$REPO_ROOT") && while true; do $(dashboard_command_line) >> $(shell_quote "$DASHBOARD_LOG") 2>> $(shell_quote "$DASHBOARD_ERR_LOG"); rc=\$?; [ \$rc -eq 0 ] && exit 0; sleep 5; done"
-  gateway_cmd="ulimit -n $(shell_quote "$SERVICE_NOFILE_LIMIT") >/dev/null 2>&1 || true; cd $(shell_quote "$REPO_ROOT") && while true; do $(shell_quote "$HERMES_BIN") gateway run --replace >> $(shell_quote "$GATEWAY_LOG") 2>> $(shell_quote "$GATEWAY_ERR_LOG"); rc=\$?; [ \$rc -eq 0 ] && exit 0; sleep 5; done"
   run_cmd screen -dmS "$DASHBOARD_SCREEN" "$shell_bin" -lc "$dashboard_cmd"
-  run_cmd screen -dmS "$GATEWAY_SCREEN" "$shell_bin" -lc "$gateway_cmd"
+  start_gateway_screen_loop
 }
 
 screen_stop() {

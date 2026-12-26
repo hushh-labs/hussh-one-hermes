@@ -207,6 +207,7 @@ class _PathReadBudget:
         self._in_use = 0
         self._stats = {"reads": 0, "peak_in_use": 0, "waits": 0, "wait_s_total": 0.0, "wait_s_max": 0.0,
                        "waits_unserved": 0, "writer_reads": 0}
+        self._last_pressure = (0, 0)
         self._stats_logged_at = time.monotonic()  # the first line comes one window in, never on a file's first read
         # Weak: a holder dropped without close() must not pin peers' budget.
         self._members: weakref.WeakSet[StoreHolder] = weakref.WeakSet()
@@ -328,8 +329,12 @@ class _PathReadBudget:
             if now - self._stats_logged_at < _POOL_EXHAUSTION_WARN_INTERVAL_S:
                 return
             self._stats_logged_at = now
-        st = self.stats()
-        logger.info(
+            st = {**self._stats, "cap": _READ_POOL_MAX}
+            # Reads alone reflect routine polling. Report new pressure once per window.
+            pressure = (st["waits"], st["writer_reads"])
+            log = logger.info if pressure != self._last_pressure else logger.debug
+            self._last_pressure = pressure
+        log(
             "read pool stats for %s: reads=%d peak_in_use=%d/%d waits=%d wait_total=%.3fs wait_max=%.3fs "
             "waits_unserved=%d writer_reads=%d",
             self.path, st["reads"], st["peak_in_use"], st["cap"], st["waits"], st["wait_s_total"],

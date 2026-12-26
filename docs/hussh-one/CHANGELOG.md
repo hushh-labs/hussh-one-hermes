@@ -14,7 +14,49 @@ machine-checkable). Use this page when you need to answer *"when did we add X, a
 
 ---
 
+## 🧩 VS Code Copilot BYOK - setup defaults
+
+### 2026-12-25 - Opt-in setup and a required local key
+
+Commit: `pending`
+
+Bootstrap sets up Copilot BYOK only with `--copilot`. The local endpoint needs
+its generated key by default and answers only local editor and command-line
+clients. The key has its own owner-only file, and VS Code sends it through the
+`requestHeaders` field. If you set this up earlier, re-run
+`scripts/hussh-one-copilot-setup.sh --start` (add `--launchd` on macOS) and
+reload VS Code. The usage report reads its billing project from
+`HUSSH_ONE_BILLING_*` settings.
+
+---
+
+## 🔐 Trusted-device links
+
+### 2026-12-25: One link per environment, and a switch between them
+
+Commit: `pending`
+
+A profile now keeps a separate Hussh One link for production, stage, UAT and
+dev. `/hussh-one env`, `hussh_one.environment` and the Advanced section of the
+desktop settings switch between them without disconnecting, and a running Puppy
+relay follows. New links go to production by default. An existing link stays
+where it is and stays in use; nothing has to be linked again. If you disconnect
+a UAT link and want it back, name it: `/hussh-one connect uat`.
+
+---
+
 ## 🐶 Puppy One — on-device edge compute
+
+### 2026-12-24: Safer setup for people outside Hussh
+
+Commit: `ee07e7ba77`
+
+Bootstrap no longer turns off command approvals, sets up the internal UAT
+consent connector, or installs the daily updater unless `--maintainer` is
+passed (`--disable-command-approvals` covers approvals alone). The strict
+doctor fails on WhatsApp or Open WebUI only when they are set up.
+`/hussh-one status` names the connected environment and the next Puppy step,
+and connecting to a different environment explains how to move.
 
 ### 2026-09-16 — Local LM Studio model inventory sync
 

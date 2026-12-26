@@ -113,6 +113,36 @@ def test_direct_profile_uses_selected_local_model_and_refuses_cloud_fallback():
             profile_model_options({"model": {"default": "owner-selected-model", "base_url": endpoint}})
 
 
+@pytest.mark.parametrize("config", [{}, {"model": {"default": "cloud-model", "provider": "gemini"}}])
+def test_a_profile_without_a_local_model_is_told_the_exact_command(config):
+    from gateway.puppy_inference_relay import profile_model_options
+
+    with pytest.raises(ValueError, match=r"\.venv/bin/hermes model"):
+        profile_model_options(config)
+
+
+def test_the_manual_launcher_prints_the_same_local_model_message(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from gateway.puppy_inference_relay import LOCAL_MODEL_REQUIRED_MESSAGE
+
+    root = Path(__file__).resolve().parents[2]
+    result = subprocess.run(
+        [sys.executable, "scripts/hussh-one-puppy-inference-relay.py", "--direct"],
+        cwd=root, text=True, capture_output=True, timeout=60, check=False,
+        env={
+            **os.environ, "HOME": str(tmp_path), "HERMES_HOME": str(tmp_path / "hermes"),
+            "PYTHONPATH": os.pathsep.join(filter(None, [str(root), os.environ.get("PYTHONPATH")])),
+        },
+    )
+
+    assert result.returncode == 1
+    assert LOCAL_MODEL_REQUIRED_MESSAGE in result.stderr
+
+
 # --------------------------------------------------------------------------- #
 # The device says what it is and what it can do, maps every knob the pod set, and
 # refuses a capability it lacks BEFORE the local model is called.
@@ -912,7 +942,8 @@ def test_ambiguous_formats_preserve_the_denial_and_no_unadvertised_call_is_accep
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["content", "reasoning_content", "tool_calls"])
-async def test_ongoing_progress_cannot_keep_a_lost_turn_alive(monkeypatch, kind):
+@pytest.mark.parametrize("guard", ["deadline", "output"])
+async def test_ongoing_progress_cannot_keep_a_lost_turn_alive(monkeypatch, kind, guard):
     """A dropped cancellation must not leave the local engine decoding forever."""
     from hermes_cli.hussh_one_routing.local_runtime import LocalInferenceAdmission
 
@@ -942,15 +973,21 @@ async def test_ongoing_progress_cannot_keep_a_lost_turn_alive(monkeypatch, kind)
         async def __aexit__(self, *exc):
             closed.append("client")
 
-    monkeypatch.setattr(relay_mod, "_REQUEST_DEADLINE_SECONDS", 0.25)
+    if guard == "deadline":
+        # Keep the absolute-clock test independent of fixture throughput.
+        monkeypatch.setattr(relay_mod.OutputBudget, "observe", lambda self, delta: None)
+        monkeypatch.setattr(relay_mod, "_REQUEST_DEADLINE_SECONDS", 0.25)
+    else:
+        monkeypatch.setattr(relay_mod, "_REQUEST_DEADLINE_SECONDS", 30)
     monkeypatch.setattr(LocalInferenceAdmission, "acquire", lambda *a, **k: Lease())
     monkeypatch.setattr(relay_mod.httpx, "AsyncClient", Client)
     socket = _Socket()
-    await asyncio.wait_for(_relay()._infer({"requestId": "orphan"}, socket), timeout=2)
+    await asyncio.wait_for(_relay()._infer({"requestId": "orphan", "maxOutputTokens": 3}, socket), timeout=2)
     assert started.is_set()
     assert closed == ["response", "client", "permit"]
     assert [f for f in socket.frames if f["type"] != "inference.delta"] == [
-        {"type": "inference.error", "requestId": "orphan", "code": "PUPPY_TIMEOUT"}
+        {"type": "inference.error", "requestId": "orphan",
+         "code": "PUPPY_TIMEOUT" if guard == "deadline" else "LOCAL_MODEL_UNAVAILABLE"}
     ]
 
 
@@ -1065,3 +1102,45 @@ async def test_mlx_terminal_is_drained_before_success_and_next_turn(monkeypatch,
         assert socket.frames[0]["text"] == "text"
     assert len(_Client.seen) == 2
     assert all(post["json"]["ttl"] == 300 for post in _Client.seen)
+
+
+@pytest.mark.asyncio
+async def test_relay_refuses_congestion_and_oversize_before_opening_a_client(monkeypatch):
+    _never_call_the_model(monkeypatch)
+    socket = _Socket()
+    relay = _relay()
+    with relay_mod.local_slot(relay.model_url, background=False):
+        await relay._infer({"requestId": "busy"}, socket)
+    await relay._infer({
+        "requestId": "large",
+        "messages": [{"role": "user", "text": "private " * 25000}],
+    }, socket)
+    assert socket.frames == [
+        {"type": "inference.error", "requestId": "busy", "code": "LOCAL_MODEL_OVERLOADED"},
+        {"type": "inference.error", "requestId": "large", "code": "LOCAL_CONTEXT_LIMIT"},
+    ]
+    # Neither an admission failure nor an oversized frame may strand a slot.
+    with relay_mod.local_slot(relay.model_url, background=False):
+        pass
+
+
+@pytest.mark.asyncio
+async def test_relay_bounds_wire_output_and_only_sets_ttl_for_studio(monkeypatch):
+    monkeypatch.setattr(relay_mod.httpx, "AsyncClient", _Client)
+    monkeypatch.setattr(_Client, "seen", [])
+    monkeypatch.setattr(_Client, "lines", [
+        'data: {"choices":[{"delta":{"content":"ok"}}]}',
+        "data: [DONE]",
+    ])
+    relay = _relay()
+    socket = _Socket()
+    monkeypatch.setenv("HUSSH_ONE_PUPPY_LOCAL_MODEL_TTL_SECONDS", "120")
+    await relay._infer({"requestId": "generic"}, socket)
+    relay._formats[relay.model] = "gguf"
+    await relay._infer({"requestId": "studio", "maxOutputTokens": 48}, socket)
+    monkeypatch.setenv("HUSSH_ONE_PUPPY_LOCAL_MODEL_TTL_SECONDS", "3600")
+    await relay._infer({"requestId": "bounded", "maxOutputTokens": 50000}, socket)
+    generic, studio, bounded = [row["json"] for row in _Client.seen]
+    assert "ttl" not in generic and generic["max_tokens"] == 4096
+    assert studio["ttl"] == 120 and studio["max_tokens"] == 48
+    assert 0 < bounded["ttl"] <= 600 and bounded["max_tokens"] == 4096

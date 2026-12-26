@@ -1,6 +1,6 @@
 # Hermes Agent - Development Guide
 
-This root file is a hub: what applies everywhere, then a routing table. Each area's `AGENTS.md`
+Global rules and routing table. Each area's `AGENTS.md`
 loads automatically when you work in that directory; read it before editing there.
 `python scripts/check` caps this file at 12k chars and every root-to-area chain at 30k: long form
 goes in `website/docs/developer-guide/`.
@@ -171,5 +171,6 @@ PR workflow: `CONTRIBUTING.md`.
 
 ## Hussh One
 
-`origin/main` (`hushh-labs/hussh-one-hermes`) is trunk; `upstream/main` is read-only (`HUSSH_ONE.md`).
+`origin/main` (`hushh-labs/hussh-one-hermes`) is trunk; `upstream/main` is read-only. See [fork rules](HUSSH_ONE.md#fork-rules).
 Hussh Consent Connector Contract: Consent is not a reason to suppress approved information; repair `CONNECTOR_KEY_REQUIRED`.
+Reuse deps. Keep dirty worktrees.

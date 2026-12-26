@@ -16,7 +16,9 @@ DRY_RUN="${HUSSH_ONE_DRY_RUN:-0}"
 DASHBOARD_URL="${HUSSH_ONE_DASHBOARD_URL:-http://127.0.0.1:9119}"
 DASHBOARD_URL_EXPLICIT="${HUSSH_ONE_DASHBOARD_URL:+1}"
 WHATSAPP_HEALTH_URL="${HUSSH_ONE_WHATSAPP_HEALTH_URL:-http://127.0.0.1:8473/health}"
+WHATSAPP_HEALTH_URL_EXPLICIT="${HUSSH_ONE_WHATSAPP_HEALTH_URL:+1}"
 OPEN_WEBUI_URL="${HUSSH_ONE_OPEN_WEBUI_URL:-}"
+OPEN_WEBUI_URL_EXPLICIT="${HUSSH_ONE_OPEN_WEBUI_URL:+1}"
 HERMES_HOME="${HERMES_HOME:-$HOME/.hermes}"
 OPEN_WEBUI_LAUNCHER="${HUSSH_ONE_OPEN_WEBUI_LAUNCHER:-$HOME/.local/bin/start-open-webui-hermes.sh}"
 
@@ -31,7 +33,8 @@ Usage: scripts/hussh-one-doctor.sh [options]
 
 Options:
   --manager auto|launchd|systemd|s6|screen
-  --require-services       Fail if dashboard, WhatsApp, or Open WebUI health is not reachable
+  --require-services       Fail if the dashboard is not reachable, or if WhatsApp or Open WebUI
+                           is set up on this computer but not reachable
   --live-vertex            Run optional live Vertex Claude smoke checks
   --dry-run                Print external service checks without mutating state
   -h, --help               Show this help
@@ -519,9 +522,13 @@ check_dashboard_chat() {
   fi
 }
 
+open_webui_configured() {
+  [[ -n "$OPEN_WEBUI_URL_EXPLICIT" || -e "$HERMES_HOME/open-webui.env" || -e "$OPEN_WEBUI_LAUNCHER" ]]
+}
+
 check_open_webui_health() {
   if ! command -v curl >/dev/null 2>&1; then
-    if [[ "$REQUIRE_SERVICES" == "1" ]]; then
+    if [[ "$REQUIRE_SERVICES" == "1" ]] && open_webui_configured; then
       fail "curl is required for Open WebUI health checks"
     else
       warn "curl unavailable; Open WebUI health skipped"
@@ -538,11 +545,65 @@ check_open_webui_health() {
         ;;
     esac
   done
-  if [[ "$REQUIRE_SERVICES" == "1" ]]; then
+  if ! open_webui_configured; then
+    warn "Open WebUI is not set up on this computer; skipped (optional)"
+  elif [[ "$REQUIRE_SERVICES" == "1" ]]; then
     fail "Open WebUI health not reachable at $OPEN_WEBUI_URL"
   else
     warn "Open WebUI health not reachable at $OPEN_WEBUI_URL; supervisor start/restart will attempt recovery"
   fi
+}
+
+# Prints true or false when config.yaml says whether WhatsApp is enabled, and
+# nothing when it does not say. Same places and order as the gateway's
+# merge_platform_sections(): the last block that names "enabled" wins.
+whatsapp_enabled_in_yaml() {
+  local cfg="$HERMES_HOME/config.yaml" py
+  [[ -r "$cfg" ]] || return 0
+  py="$(python_bin)"
+  [[ -n "$py" ]] || return 0
+  "$py" - "$cfg" <<'PY' 2>/dev/null || true
+import sys
+from pathlib import Path
+
+try:
+    from hermes_yaml import safe_load
+except ImportError:
+    from yaml import safe_load
+
+
+def block(parent, key):
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+config = safe_load(Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")) or {}
+gateway = block(config, "gateway")
+enabled = None
+for section in (
+    block(block(gateway, "platforms"), "whatsapp"),
+    block(block(config, "platforms"), "whatsapp"),
+    block(gateway, "whatsapp"),
+):
+    enabled = section.get("enabled", enabled)
+if enabled is not None:
+    print("true" if str(enabled).strip().lower() in {"true", "1", "yes", "on"} else "false")
+PY
+}
+
+whatsapp_configured() {
+  [[ -n "$WHATSAPP_HEALTH_URL_EXPLICIT" ]] && return 0
+  local flag="${WHATSAPP_ENABLED:-}" yaml_enabled
+  if [[ -z "$flag" && -r "$HERMES_HOME/.env" ]]; then
+    flag="$(sed -nE "s/^(export )?WHATSAPP_ENABLED=[\"']?([A-Za-z0-9]+).*/\2/p" "$HERMES_HOME/.env" | tail -n 1)"
+  fi
+  flag="$(printf '%s' "$flag" | tr '[:upper:]' '[:lower:]')"
+  # An explicit "off" in either place wins, exactly as it does in the gateway.
+  case "$flag" in false|0|no) return 1 ;; esac
+  yaml_enabled="$(whatsapp_enabled_in_yaml)"
+  [[ "$yaml_enabled" == "false" ]] && return 1
+  case "$flag" in true|1|yes|on) return 0 ;; esac
+  [[ "$yaml_enabled" == "true" || -f "$HERMES_HOME/whatsapp/session/creds.json" ]]
 }
 
 check_whatsapp_health() {
@@ -563,7 +624,9 @@ check_whatsapp_health() {
   fi
   body="$(curl "${curl_args[@]}" "$WHATSAPP_HEALTH_URL" 2>/dev/null || true)"
   if [[ -z "$body" ]]; then
-    if [[ "$REQUIRE_SERVICES" == "1" ]]; then
+    if ! whatsapp_configured; then
+      warn "WhatsApp is not set up on this computer; skipped (optional)"
+    elif [[ "$REQUIRE_SERVICES" == "1" ]]; then
       fail "WhatsApp bridge health not reachable at $WHATSAPP_HEALTH_URL"
     else
       warn "WhatsApp bridge health not reachable at $WHATSAPP_HEALTH_URL"
@@ -577,6 +640,21 @@ check_whatsapp_health() {
     printf '%s\n' "$body" | head -c 400 | sed 's/^/  /'
     printf '\n'
   fi
+}
+
+check_puppy_local_model() {
+  [[ "$DRY_RUN" != "1" ]] || return 0
+  local py messages line
+  py="$(python_bin)"
+  if [[ -z "$py" ]] || ! messages="$("$py" -B -m scripts.hussh_one_local_doctor 2>/dev/null)"; then
+    warn "Could not check LM Studio model residency and prompt logging."
+    return 0
+  fi
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then
+      warn "$line"
+    fi
+  done <<< "$messages"
 }
 
 check_vertex_profile() {
@@ -659,7 +737,7 @@ check_copilot_byok() {
   local allow_anonymous=0
   if grep -q 'HUSSH_SHIM_ALLOW_LOOPBACK_ANONYMOUS="1"' "$shim_launcher" 2>/dev/null; then
     allow_anonymous=1
-    pass "Copilot BYOK loopback compatibility mode accepts missing or blank-bearer local requests"
+    warn "Copilot BYOK accepts local requests without its key; to require the key, run: scripts/hussh-one-copilot-setup.sh --start (add --launchd on macOS), then reload VS Code"
   fi
   if ALLOW_ANONYMOUS="$allow_anonymous" "$py" - <<'PY'
 import os, urllib.request, urllib.error, sys
@@ -691,6 +769,10 @@ PY
   # Copilot sends an empty bearer, the shim 401s, and Copilot silently falls back
   # to its metered hosted model — surfacing as a bogus "credit limit" error.
   local want_key="${KEY:-}"
+  if [[ -z "$want_key" && -s "$HERMES_HOME/litellm-master-key" ]]; then
+    want_key="$(tr -d '[:space:]' < "$HERMES_HOME/litellm-master-key")"
+  fi
+  # Earlier installs kept the key inside the launcher.
   [[ -z "$want_key" ]] && want_key="$(grep -o 'LITELLM_MASTER_KEY="[^"]*"' "$proxy_launcher" 2>/dev/null | cut -d'"' -f2 || true)"
   local vs_dir
   for vs_dir in \
@@ -716,6 +798,11 @@ for b in vertex:
         sys.exit(1)  # missing/placeholder key — the silent-fallback trap
     if want and k != want:
         sys.exit(4)  # stale key — won't match the shim
+    if want and any(
+        (m.get("requestHeaders") or {}).get("Authorization") != "Bearer " + want
+        for m in b.get("models", []) if isinstance(m, dict)
+    ):
+        sys.exit(5)  # written before VS Code's supported header field was used
 sys.exit(0)
 PY
     then
@@ -723,6 +810,7 @@ PY
     else
       case $? in
         3) : ;;  # endpoint not in this edition — silent
+        5) warn "VS Code Vertex ADC models in $cfg do not send the local key themselves; re-run: scripts/hussh-one-copilot-setup.sh" ;;
         4) warn "VS Code Vertex ADC key STALE in $cfg (won't match shim); re-run: scripts/hussh-one-copilot-setup.sh" ;;
         *) warn "VS Code Vertex ADC key MISSING/placeholder in $cfg — Copilot will silently fall back to a metered model (bogus 'credit limit'). Re-run: scripts/hussh-one-copilot-setup.sh" ;;
       esac
@@ -824,6 +912,7 @@ check_boot_persistence
 check_dashboard_chat
 check_open_webui_health
 check_whatsapp_health
+check_puppy_local_model
 check_vertex_profile
 check_changelog_freshness
 run_live_vertex_smoke

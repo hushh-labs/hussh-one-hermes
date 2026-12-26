@@ -51,8 +51,8 @@ def _validate_ciphertext_envelope(payload: Any, *, allow_segments: bool) -> None
 class EncryptedPkmReplica:
     """Persist only ciphertext snapshots; plaintext never crosses this port."""
 
-    def __init__(self, profile_home: Path) -> None:
-        self.root = profile_home / "hussh-one" / "pkm-replica"
+    def __init__(self, profile_home: Path, *, state_dir: Path | None = None) -> None:
+        self.root = (state_dir or profile_home / "hussh-one") / "pkm-replica"
         self.domains = self.root / "domains"
         self.state_path = self.root / "sync-state.json"
 
