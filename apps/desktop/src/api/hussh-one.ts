@@ -54,7 +54,10 @@ export function getHusshOneStatus(): Promise<HusshOneStatus> {
 }
 
 /** Blank connects the environment this profile is using. */
-export function connectHusshOne(environment?: HusshOneEnvironment, deviceName = 'Hermes on Mac'): Promise<{
+export function connectHusshOne(
+  environment?: HusshOneEnvironment,
+  deviceName = 'Hermes on Mac'
+): Promise<{
   status: 'waiting'
   authorization_url: string
   expires_in: number

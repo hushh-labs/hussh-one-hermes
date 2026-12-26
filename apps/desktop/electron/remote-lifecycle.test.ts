@@ -700,20 +700,12 @@ test.skipIf(process.platform === 'win32')(
       const flattened = spawnInstaller(['--profile', 'ops', 'serve', '--isolated', backendFlags.join(' ')])
 
       assert.equal(await waitForEntrypoint(flattened), true)
-      assert.equal(
-        await owns(flattened),
-        false,
-        'a single argument containing the flags is not ownership evidence'
-      )
+      assert.equal(await owns(flattened), false, 'a single argument containing the flags is not ownership evidence')
 
       const misplacedIsolated = spawnInstaller(['--profile', 'ops', '--isolated', 'serve', ...backendFlags])
 
       assert.equal(await waitForEntrypoint(misplacedIsolated), true)
-      assert.equal(
-        await owns(misplacedIsolated),
-        false,
-        '--isolated before serve must remain foreign'
-      )
+      assert.equal(await owns(misplacedIsolated), false, '--isolated before serve must remain foreign')
 
       const conflictingProfile = spawnInstaller([
         '--profile',
@@ -726,11 +718,7 @@ test.skipIf(process.platform === 'win32')(
       ])
 
       assert.equal(await waitForEntrypoint(conflictingProfile), true)
-      assert.equal(
-        await owns(conflictingProfile),
-        false,
-        'a duplicate conflicting profile must remain foreign'
-      )
+      assert.equal(await owns(conflictingProfile), false, 'a duplicate conflicting profile must remain foreign')
 
       const serveNamedProfile = spawnInstaller(['--profile', 'serve', 'serve', '--isolated', ...backendFlags])
 
