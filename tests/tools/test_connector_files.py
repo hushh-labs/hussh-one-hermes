@@ -87,7 +87,11 @@ class Storage:
 
 
 @pytest.fixture(autouse=True)
-def _fresh_schema_cache(monkeypatch):
+def _isolated_file_inputs(monkeypatch):
+    from tools import terminal_tool
+
+    # A live terminal from an earlier pooled test takes precedence over TERMINAL_ENV.
+    monkeypatch.setattr(terminal_tool, "_active_environments", {})
     monkeypatch.setattr(files, "_FILE_INPUTS", {})
     for name in ("HERMES_MEDIA_DELIVERY_STRICT", "TERMINAL_ENV", "TERMINAL_DOCKER_VOLUMES", "TERMINAL_CWD"):
         monkeypatch.delenv(name, raising=False)

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, isInaccessible, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -73,7 +73,10 @@ const renderSidebar = (pathname: string, currentView: AppView, onRetrySessions: 
   )
 
 const currentButtons = () =>
-  screen.queryAllByRole('button').filter(button => button.classList.contains('bg-(--ui-control-active-background)'))
+  // Only active candidates need the computed-style checks that role queries normally run for every button.
+  screen
+    .queryAllByRole('button', { hidden: true })
+    .filter(button => button.classList.contains('bg-(--ui-control-active-background)') && !isInaccessible(button))
 
 const expectOnlyCurrent = (label: string | null) => {
   const button = label ? screen.getByRole('button', { name: label }) : null
@@ -151,31 +154,24 @@ describe('ChatSidebar navigation activity', () => {
     })
     expectOnlyCurrent(null)
     expectOnlySelectedSession(null)
+  })
 
-    act(() => {
-      $removedSessionIds.set(new Set())
-      $sessions.set(sessionRows)
-    })
+  it.each([
+    ['/capabilities', 'capabilities', 'Capabilities'],
+    ['/messaging', 'messaging', 'Messaging'],
+    ['/artifacts', 'artifacts', 'Artifacts'],
+    ['/cron', 'cron', en.cron.title]
+  ] as const)('moves activity from %s to the focused session', (pathname, currentView, label) => {
+    renderSidebar(pathname, currentView)
+    expectOnlyCurrent(label)
+    expectOnlySelectedSession(null)
 
-    for (const [pathname, currentView, label] of [
-      ['/capabilities', 'capabilities', 'Capabilities'],
-      ['/messaging', 'messaging', 'Messaging'],
-      ['/artifacts', 'artifacts', 'Artifacts'],
-      ['/cron', 'cron', en.cron.title]
-    ] as const) {
-      cleanup()
-      focus('workspace-group')
-      renderSidebar(pathname, currentView)
-      expectOnlyCurrent(label)
-      expectOnlySelectedSession(null)
+    focus('tile-one-group')
+    expectOnlyCurrent(null)
+    expectOnlySelectedSession('Tile one')
+  })
 
-      focus('tile-one-group')
-      expectOnlyCurrent(null)
-      expectOnlySelectedSession('Tile one')
-    }
-
-    cleanup()
-    focus('workspace-group')
+  it('selects the matching extension route and leaves no active row after disposal', () => {
     renderSidebar('/reports', 'extension')
     expectOnlyCurrent('Reports')
 
