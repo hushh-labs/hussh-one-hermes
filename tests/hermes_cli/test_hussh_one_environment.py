@@ -3,7 +3,7 @@
 """Choosing which One a device links to.
 
 Every enrollment hardcoded the UAT hosts at the two places that matter, the
-authorize URL and the code exchange, so a person on ``one.hushh.ai`` could not
+authorize URL and the code exchange, so a person on ``one.hussh.si`` could not
 link Puppy One at all, although the identity state already recorded
 ``environment``, ``api_base`` and ``web_base`` and every later call already
 read them back. Only the choice at enrollment time was missing.
@@ -136,7 +136,7 @@ class TestResolveEnvironment:
             ),
         }
         assert PRODUCTION_API_BASE == "https://api.hushh.ai"
-        assert PRODUCTION_WEB_BASE == "https://one.hushh.ai"
+        assert PRODUCTION_WEB_BASE == "https://one.hussh.si"
 
     def test_blank_falls_back_to_the_config_default_then_production(
         self, monkeypatch: pytest.MonkeyPatch
@@ -194,7 +194,7 @@ class TestResolveEnvironment:
 
 
 class TestTheChoiceTravelsWithTheApproval:
-    def test_production_builds_the_authorize_url_on_one_hushh_ai(
+    def test_production_builds_the_authorize_url_on_one_hussh_si(
         self, tmp_path: Path
     ) -> None:
         client = _client(tmp_path)
@@ -427,7 +427,7 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
         monkeypatch.setattr(server, "_hussh_one_bridge", lambda environment=None: bridge)
         return server, bridge
 
-    def test_connect_production_links_to_one_hushh_ai(
+    def test_connect_production_links_to_one_hussh_si(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         server, bridge = self._server(monkeypatch)
@@ -439,7 +439,7 @@ class TestTheChatCommandTakesTheEnvironmentAsAnArgument:
         ]
         # The confirmation names the host, because "a browser window was
         # opened" no longer says which One is being linked.
-        assert "opened at one.hushh.ai" in result
+        assert "opened at one.hussh.si" in result
 
     def test_connect_prod_is_the_same_as_connect_production(
         self, monkeypatch: pytest.MonkeyPatch

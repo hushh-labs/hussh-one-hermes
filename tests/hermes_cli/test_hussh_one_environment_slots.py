@@ -15,6 +15,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -76,7 +77,8 @@ class Offline:
 def keychain(monkeypatch: pytest.MonkeyPatch) -> Keychain:
     shared = Keychain()
     monkeypatch.setattr(bridge_module, "MacOSKeychain", lambda: shared)
-    monkeypatch.setattr(bridge_module.httpx, "Client", lambda **_kwargs: Offline())
+    # Limit the offline transport to the bridge. Starlette subclasses the real httpx.Client.
+    monkeypatch.setattr(bridge_module, "httpx", SimpleNamespace(Client=lambda **_kwargs: Offline()))
     # Polling is exercised directly; a live thread would race the assertions.
     monkeypatch.setattr(HusshVaultBridge, "_monitor_shared_lock_state", lambda self: None)
     monkeypatch.setattr(bridge_module, "_PROFILE_BRIDGES", {})
@@ -610,3 +612,84 @@ class TestTheDesktopRoutes:
         assert answer.status_code == 200
         assert not environment_slot(home, "uat").identity_path.exists()
         assert environment_slot(home, "stage").envelope_path.exists()
+
+
+def _config_command(*args):
+    import argparse
+    from hermes_cli.config import config_command
+    from hermes_cli.subcommands.config import build_config_parser
+
+    parser = argparse.ArgumentParser()
+    build_config_parser(parser.add_subparsers(), cmd_config=config_command)
+    parsed = parser.parse_args(["config", *args])
+    parsed.func(parsed)
+
+
+@pytest.mark.parametrize("name", ["prod", "stage", "uat", "dev"])
+def test_config_selects_the_bridge_slot_without_pairing(home, keychain, name):
+    _configure(home, "dev" if name == "prod" else "production")
+    _config_command("hussh-one", name)
+    expected = "production" if name == "prod" else name
+    assert get_profile_bridge().environment == expected
+    assert not environment_slot(home, expected).identity_path.exists()
+
+
+def test_config_set_resolves_legacy_override_and_rejects_typos(home, keychain):
+    _configure(home, "production")
+    _pair_legacy(home, keychain, "uat")
+    assert active_environment(home) == "uat"
+    _config_command("set", "hussh_one.environment", "prod")
+    assert active_environment(home) == "production"
+    before = (home / "config.yaml").read_bytes()
+    with pytest.raises(SystemExit):
+        _config_command("set", "hussh_one.environment", "prdo")
+    assert (home / "config.yaml").read_bytes() == before
+
+
+@pytest.mark.parametrize("command", ["config", "setup"])
+def test_environment_menu_defaults_to_effective_link_and_keeps_puppy_settings(
+    home, keychain, monkeypatch, command
+):
+    import argparse
+    from hermes_cli import setup
+    from hermes_cli.subcommands.setup import build_setup_parser
+
+    (home / "config.yaml").write_text("hussh_one:\n  environment: production\n  puppy:\n    auto_start: true\n")
+    _pair_legacy(home, keychain, "uat")
+
+    def choose(question, choices, default, **kwargs):
+        assert "uat" in choices[default].lower()
+        return next(i for i, row in enumerate(choices) if "stage" in row.lower())
+
+    monkeypatch.setattr(setup, "prompt_choice", choose)
+    monkeypatch.setattr(setup, "is_interactive_stdin", lambda: True)
+    if command == "config":
+        _config_command("hussh-one")
+    else:
+        parser = argparse.ArgumentParser()
+        build_setup_parser(parser.add_subparsers(), cmd_setup=setup.run_setup_wizard)
+        args = parser.parse_args(["setup", "hussh-one"])
+        args.func(args)
+    assert active_environment(home) == "stage"
+    assert yaml.safe_load((home / "config.yaml").read_text())["hussh_one"]["puppy"]["auto_start"]
+    assert environment_slot(home, "uat").identity_path.exists()
+
+
+def test_headless_picker_requires_an_explicit_choice(home, monkeypatch):
+    from hermes_cli import setup
+
+    monkeypatch.setattr(setup, "is_interactive_stdin", lambda: False)
+    with pytest.raises(SystemExit):
+        _config_command("hussh-one")
+    assert not (home / "config.yaml").exists()
+    assert active_environment(home) == "production"
+
+
+def test_managed_environment_cannot_be_switched(home, monkeypatch):
+    from hermes_cli import managed_scope
+
+    _configure(home, "dev")
+    monkeypatch.setattr(managed_scope, "is_key_managed", lambda key: key == "hussh_one.environment")
+    with pytest.raises(SystemExit):
+        _config_command("hussh-one", "stage")
+    assert active_environment(home) == "dev"

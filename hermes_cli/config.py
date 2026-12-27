@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Literal, MutableMapping, Optional, Set, Tupl
 import hermes_yaml as yaml
 
 from hermes_cli.cli_output import line_input
+from hermes_cli.subcommands.config import CONFIG_USAGE, USAGE_GET, USAGE_SET, USAGE_UNSET
 from hermes_cli.colors import Colors, color
 from hermes_cli import managed_scope
 from hermes_cli.default_soul import DEFAULT_SOUL_MD, is_legacy_template_soul
@@ -3183,6 +3184,17 @@ def _dropped_shadow_notes(user_config: dict, key: str, legacy_key, drop_legacy_d
     return notes
 
 
+def _validate_config_set_key(key: str) -> None:
+    # Empty segments (``"agent."``) would write config["agent"][""] into a live schema section.
+    if key != key.strip() or not key.strip():
+        _exit_invalid(f"✗ Invalid config key: {key!r} (empty or surrounding whitespace).")
+    if "" in _split_key_path(key):
+        _exit_invalid(
+            f"✗ Invalid config key: {key!r} — contains an empty path segment "
+            "(leading, trailing, or doubled '.').")
+    _exit_if_key_managed(key, "set")
+
+
 def set_config_value(key: str, value: str, force: bool = False):
     """Set a configuration value at a dotted ``key``; ``value`` is auto-coerced to bool/int/float.
     ``force`` writes a known key given under the wrong prefix (``gateway.discord.foo`` where
@@ -3193,14 +3205,14 @@ def set_config_value(key: str, value: str, force: bool = False):
     if is_managed():
         managed_error("set configuration values")
         return
-    # Empty segments (``"agent."``) would write config["agent"][""] into a live schema section.
-    if key != key.strip() or not key.strip():
-        _exit_invalid(f"✗ Invalid config key: {key!r} (empty or surrounding whitespace).")
-    if "" in _split_key_path(key):
-        _exit_invalid(
-            f"✗ Invalid config key: {key!r} — contains an empty path segment "
-            "(leading, trailing, or doubled '.').")
-    _exit_if_key_managed(key, "set")
+    _validate_config_set_key(key)
+    if key == "hussh_one.environment" and value.strip():
+        # Explicit selection also releases a legacy pairing's ignored setting,
+        # even when the requested environment already appears in config.yaml.
+        from hermes_cli.hussh_one_pkm.environments import select_environment
+        selected = select_environment(get_hermes_home(), value)
+        print(f"Hussh One environment: {selected}. Use /hussh-one connect to pair.")
+        return
     if _is_env_config_key(key):
         from hermes_cli.credential_lifecycle import save_provider_env_credential
 
@@ -3444,30 +3456,17 @@ def _run_write_command(fn, *args) -> None:
         _exit_invalid(f"✗ {exc}")
 
 
-_USAGE_GET = ("Usage: hermes config get <key> [--json] [--raw]", [
-    "hermes config get model", "hermes config get terminal.backend",
-    "hermes config get skills.config --json"], None)
-_USAGE_SET = ("Usage: hermes config set [--force] <key> <value>", [
-    "hermes config set model anthropic/claude-sonnet-4", "hermes config set terminal.backend docker",
-    "hermes config set OPENROUTER_API_KEY sk-or-..."], [
-    "", "  --force: skip the unknown-key notice for unrecognized keys,",
-    "           and allow a scalar to replace a whole mapping section"])
-_USAGE_UNSET = ("Usage: hermes config unset <key>", [
-    "hermes config unset model", "hermes config unset terminal.backend",
-    "hermes config unset OPENROUTER_API_KEY"], None)
-
-
 def _cmd_config_get(args):
     key = getattr(args, 'key', None)
     if not key:
-        _usage_exit(*_USAGE_GET)
+        _usage_exit(*USAGE_GET)
     get_config_value(key, as_json=getattr(args, 'json', False), raw=bool(getattr(args, 'raw', False)))
 
 
 def _cmd_config_set(args):
     key, value = getattr(args, 'key', None), getattr(args, 'value', None)
     if not key or value is None:
-        _usage_exit(*_USAGE_SET)
+        _usage_exit(*USAGE_SET)
     from hermes_cli.gateway_platform_live import set_config_value_live  # a running gateway applies it now
     _run_write_command(set_config_value_live, key, value, bool(getattr(args, 'force', False)))
 
@@ -3475,7 +3474,7 @@ def _cmd_config_set(args):
 def _cmd_config_unset(args):
     key = getattr(args, 'key', None)
     if not key:
-        _usage_exit(*_USAGE_UNSET)
+        _usage_exit(*USAGE_UNSET)
     _run_write_command(unset_config_value, key)
 
 
@@ -3576,7 +3575,19 @@ def _cmd_config_show() -> None:
     show_config()
 
 
+def _cmd_config_hussh_one(args):
+    if args.environment is not None:
+        _run_write_command(set_config_value, "hussh_one.environment", args.environment)
+        return
+    from hermes_cli import setup
+    if not setup.is_interactive_stdin() or setup.is_noninteractive():
+        _exit_invalid("Choose an environment with hermes config hussh-one prod|stage|uat|dev")
+    setup.run_setup_action_with_navigation(
+        "Hussh One environment", lambda: setup.setup_hussh_one(None))
+
+
 _CONFIG_SUBCOMMANDS = {
+    "hussh-one": _cmd_config_hussh_one,
     None: lambda args: _cmd_config_show(),
     "show": lambda args: _cmd_config_show(),
     "edit": lambda args: edit_config(),
@@ -3587,18 +3598,6 @@ _CONFIG_SUBCOMMANDS = {
     "env-path": lambda args: print(get_env_path()),
     "migrate": _cmd_config_migrate,
     "check": _cmd_config_check}
-
-_CONFIG_USAGE = """Available commands:
-  hermes config           Show current configuration
-  hermes config edit      Open config in editor
-  hermes config get <key>          Print a resolved config value
-  hermes config set <key> <value>   Set a config value
-  hermes config unset <key>        Remove a config value
-  hermes config check     Check for missing, outdated, or inactive config
-  hermes config migrate   Update config with new options
-  hermes config path      Show config file path
-  hermes config env-path  Show .env file path"""
-
 
 def config_command(args):
     """Handle config subcommands."""
@@ -3613,7 +3612,7 @@ def config_command(args):
         return
     print(f"Unknown config command: {subcmd}")
     print()
-    print(_CONFIG_USAGE)
+    print(CONFIG_USAGE)
     sys.exit(1)
 
 

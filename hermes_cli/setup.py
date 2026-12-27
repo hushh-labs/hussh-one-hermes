@@ -591,7 +591,33 @@ from hermes_cli.setup_quick import _run_portal_one_shot, _run_quick_setup
 
 # ── Main Wizard Orchestrator ──
 
+def setup_hussh_one(config: dict | None) -> None:
+    """Choose the active slot without opening a browser or enrolling a device."""
+    from hermes_cli.config import _run_write_command, set_config_value
+    from hermes_cli.hussh_one_pkm.environments import ENVIRONMENTS, describe_slots
+
+    slots = describe_slots(get_hermes_home())
+    current = next((i for i, slot in enumerate(slots) if slot["active"]), None)
+    labels = []
+    for slot in slots:
+        name = slot["environment"]
+        link = "linked" if slot["connected"] else "pair with /hussh-one connect"
+        labels.append(f"{name}  {ENVIRONMENTS[name][1]}  ({link})")
+    if current is None:
+        current = len(labels)
+        labels.append("Keep invalid setting for now")
+    choice = prompt_choice("Hussh One environment for this profile", labels, current)
+    if choice == current:
+        return
+    name = slots[choice]["environment"]
+    _run_write_command(set_config_value, "hussh_one.environment", name)
+    if config is not None:
+        # Setup saves its in-memory configuration again at the end.
+        config.setdefault("hussh_one", {})["environment"] = name
+
+
 SETUP_SECTIONS = [
+    ("hussh-one", "Hussh One environment", setup_hussh_one),
     ("model", "Model & Provider", setup_model_provider),
     ("tts", "Text-to-Speech", setup_tts),
     ("terminal", "Terminal Backend", setup_terminal_backend),
@@ -661,6 +687,7 @@ def _run_full_setup(config: dict, hermes_home, *, is_existing: bool, imported_fr
         _step("model", "Model & Provider", lambda: setup_model_provider(config)),
         _step("terminal", "Terminal Backend", lambda: setup_terminal_backend(config)),
         ("Messaging Platforms", _gateway_step),
+        _step("hussh-one", "Hussh One environment", lambda: setup_hussh_one(config)),
         _step("tools", "Tools", lambda: setup_tools(config, first_install=not is_existing))])
 
 
@@ -729,7 +756,7 @@ def _run_setup_wizard_impl(args):
         _info("Running the full wizard — each prompt shows your current value.",
               "Press Enter to keep it, or type a new value to change it.", "",
               "Tip: jump straight to a section with 'hermes setup model|terminal|",
-              "     gateway|tools|agent', or fill only missing items with --quick.")
+              "     gateway|tools|agent|hussh-one', or fill only missing items with --quick.")
     else:
         # First-time setup (--reconfigure / --quick are meaningless here; fall through)
         print()

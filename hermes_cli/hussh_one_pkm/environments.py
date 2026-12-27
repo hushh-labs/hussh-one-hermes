@@ -27,7 +27,7 @@ from typing import Any
 UAT_API_BASE = "https://api.uat.hushh.ai"
 UAT_WEB_BASE = "https://uat.one.hushh.ai"
 PRODUCTION_API_BASE = "https://api.hushh.ai"
-PRODUCTION_WEB_BASE = "https://one.hushh.ai"
+PRODUCTION_WEB_BASE = "https://one.hussh.si"
 STAGE_API_BASE = "https://stage.api.hussh.ai"
 STAGE_WEB_BASE = "https://stage.one.hussh.ai"
 DEV_API_BASE = "https://consent-protocol-aqahj4iyha-uc.a.run.app"

@@ -32,6 +32,14 @@ reload VS Code. The usage report reads its billing project from
 
 ## 🔐 Trusted-device links
 
+### 2026-12-27 — Choose the environment in config and setup
+
+Commit: `pending`
+
+`hermes config hussh-one` and `hermes setup hussh-one` show each profile link
+and its approval host. The same choice drives terminal pairing and Puppy.
+New production links open on `one.hussh.si`. Existing pairings stay in place.
+
 ### 2026-12-25: One link per environment, and a switch between them
 
 Commit: `pending`
