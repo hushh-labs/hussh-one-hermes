@@ -184,11 +184,33 @@ identifier; dev uses its own:
 | `dev` | `https://dev.one.hushh.ai` | `https://consent-protocol-aqahj4iyha-uc.a.run.app` |
 | `uat` | `https://uat.one.hushh.ai` | `https://api.uat.hushh.ai` |
 | `stage` | `https://stage.one.hussh.ai` | `https://stage.api.hussh.ai` |
-| `production` (default) | `https://one.hushh.ai` | `https://api.hushh.ai` |
+| `production` (default) | `https://one.hussh.si` | `https://api.hushh.ai` |
 
 Any signed-in account can link a device wherever the server's trusted-device
 feature is on. There is no per-account allowlist. The person must have a
 verified email and phone, and must approve the device in the browser.
+
+### Choose the environment for a profile
+
+Run `hermes config` to see the active environment. Run `hermes config hussh-one`
+or `hermes setup hussh-one` to choose it. Full setup also offers this choice.
+The picker shows each approval site and whether this profile has a link there.
+Press Enter to keep the current choice.
+
+For scripts, run `hermes config hussh-one prod`, replacing `prod` with `stage`,
+`uat` or `dev` as needed. You can also edit this profile's `config.yaml`.
+
+```yaml
+hussh_one:
+  environment: uat
+```
+
+Choosing an environment takes effect immediately. It does not start pairing.
+If the chosen environment has no link, Puppy waits for you to run
+`/hussh-one connect` and approve on that site. To keep the current link active
+until approval finishes, use `/hussh-one connect uat` directly in the terminal chat.
+New production approvals open on `one.hussh.si`. Pending approvals retain their
+original host and the server still supplies the passkey relying party.
 
 ### Several environments on one profile
 

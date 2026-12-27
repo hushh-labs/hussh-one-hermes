@@ -181,6 +181,14 @@ def show_config():
     print(f"  Secrets:      {_cfg.get_env_path()}")
     print(f"  Install:      {_cfg.get_project_root()}")
 
+    from hermes_cli.hussh_one_pkm.environments import HusshIdentityError, active_environment
+    _section("Hussh One")
+    try:
+        environment = active_environment(_cfg.get_hermes_home())
+    except HusshIdentityError:
+        environment = "invalid setting"
+    print(f"  Environment:  {environment}  (change with hermes config hussh-one)")
+
     _section("API Keys")
     for env_key, name in _SHOW_CONFIG_API_KEYS:
         print(f"  {name:<14} {_cfg.redact_key(_cfg.get_env_value(env_key))}")

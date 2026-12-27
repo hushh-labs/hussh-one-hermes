@@ -113,6 +113,7 @@ class TestExistingInstallDefault:
                 terminal="hermes_cli.setup.setup_terminal_backend",
                 agent="hermes_cli.setup.setup_agent_settings",
                 gateway="hermes_cli.setup.setup_gateway",
+                hussh="hermes_cli.setup.setup_hussh_one",
                 tools="hermes_cli.setup.setup_tools",
             )
             from hermes_cli.setup import run_setup_wizard
@@ -128,6 +129,7 @@ class TestExistingInstallDefault:
         m["terminal"].assert_called_once()
         m["agent"].assert_not_called()
         m["gateway"].assert_called_once()
+        m["hussh"].assert_called_once()
         m["tools"].assert_called_once()
 
 
